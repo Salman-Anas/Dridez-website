@@ -1,7 +1,7 @@
 // ─── Ride taxonomy ───────────────────────────────────────────────────────────
 // These strings are a contract with the Dridez mobile app: riders write
-// `cabtype` onto every ride request, the driver feed filters on it, and
-// `rates/rates` is keyed by it. Nothing here may be renamed without shipping a
+// `cabtype` onto every ride request, the driver feed filters on it, and fares
+// are keyed by it. Nothing here may be renamed without shipping a
 // matching app release, so every component imports from this module rather
 // than repeating the literals.
 //
@@ -21,38 +21,28 @@ export type Cabtype =
   | 'mini_ac' | 'mini_nonac' | 'comfort_ac' | 'comfort_nonac' | 'car_delivery'
   | 'rickshaw' | 'bike' | 'bike_delivery';
 
-/** UI grouping for the rate editor. */
-export type RateGroup = 'cars' | 'delivery' | 'other';
-
 export interface CabtypeMeta {
   key: Cabtype;
   label: string;
   category: RideCategory;
   acOption: AcOption | null;
-  group: RateGroup;
 }
 
 /** The eight bookable cabtypes, in the order the app shows them to riders. */
 export const CABTYPES: CabtypeMeta[] = [
-  { key: 'mini_ac',       label: 'Mini · AC',        category: 'mini',          acOption: 'ac',    group: 'cars' },
-  { key: 'mini_nonac',    label: 'Mini · Non AC',    category: 'mini',          acOption: 'nonac', group: 'cars' },
-  { key: 'comfort_ac',    label: 'Comfort · AC',     category: 'comfort',       acOption: 'ac',    group: 'cars' },
-  { key: 'comfort_nonac', label: 'Comfort · Non AC', category: 'comfort',       acOption: 'nonac', group: 'cars' },
-  { key: 'car_delivery',  label: 'Car Delivery',     category: 'car_delivery',  acOption: null,    group: 'delivery' },
-  { key: 'bike_delivery', label: 'Bike Delivery',    category: 'bike_delivery', acOption: null,    group: 'delivery' },
-  { key: 'rickshaw',      label: 'Rickshaw',         category: 'rickshaw',      acOption: null,    group: 'other' },
-  { key: 'bike',          label: 'Bike',             category: 'bike',          acOption: null,    group: 'other' },
+  { key: 'mini_ac',       label: 'Mini · AC',        category: 'mini',          acOption: 'ac' },
+  { key: 'mini_nonac',    label: 'Mini · Non AC',    category: 'mini',          acOption: 'nonac' },
+  { key: 'comfort_ac',    label: 'Comfort · AC',     category: 'comfort',       acOption: 'ac' },
+  { key: 'comfort_nonac', label: 'Comfort · Non AC', category: 'comfort',       acOption: 'nonac' },
+  { key: 'car_delivery',  label: 'Car Delivery',     category: 'car_delivery',  acOption: null },
+  { key: 'bike_delivery', label: 'Bike Delivery',    category: 'bike_delivery', acOption: null },
+  { key: 'rickshaw',      label: 'Rickshaw',         category: 'rickshaw',      acOption: null },
+  { key: 'bike',          label: 'Bike',             category: 'bike',          acOption: null },
 ];
 
 export const CABTYPE_KEYS: Cabtype[] = CABTYPES.map(c => c.key);
 
 const CABTYPE_BY_KEY = new Map<string, CabtypeMeta>(CABTYPES.map(c => [c.key, c]));
-
-export const RATE_GROUP_LABEL: Record<RateGroup, string> = {
-  cars: 'Cars',
-  delivery: 'Delivery',
-  other: 'Other',
-};
 
 /**
  * Cabtypes written by app builds that predate the AC question, plus `freight`,
@@ -192,13 +182,7 @@ export const variantAppliesTo = (
   vehicle: RideVehicle | 'all',
 ): boolean => vehicle === 'all' || variant.vehicles.includes(vehicle);
 
-// ─── Fares ───────────────────────────────────────────────────────────────────
-
-/** The app's fare formula: rate per km, plus a flat base. */
-export const FARE_BASE = 2.5;
-
-export const computeFare = (ratePerKm: number, distanceInKm: number): number =>
-  ratePerKm * distanceInKm + FARE_BASE;
+// ─── Money ───────────────────────────────────────────────────────────────────
 
 /** Currency is PKR everywhere in the portal — never "Rs" or "$". */
 export const formatPKR = (amount: number, opts: { decimals?: number } = {}): string => {
@@ -206,101 +190,11 @@ export const formatPKR = (amount: number, opts: { decimals?: number } = {}): str
   return `PKR ${amount.toLocaleString('en-PK', { minimumFractionDigits: d, maximumFractionDigits: d })}`;
 };
 
-// ─── Rate resolution ─────────────────────────────────────────────────────────
-
-/** `rates/rates` is a flat map; values have been written as both numbers and
- *  numeric strings over the life of the document, so reads stay tolerant. */
-export type RatesMap = Record<string, unknown>;
-
 /** A rate only counts if it parses to a number greater than zero. */
 export const parseRate = (v: unknown): number | null => {
   if (v === null || v === undefined || v === '') return null;
   const n = typeof v === 'number' ? v : Number(String(v).trim());
   return Number.isFinite(n) && n > 0 ? n : null;
-};
-
-// ─── Base (minimum) fares ────────────────────────────────────────────────────
-
-/** `base_<cabtype>` — the minimum fare a ride of that type is charged. */
-export const baseFareKey = (key: Cabtype): string => `base_${key}`;
-
-export const BASE_FARE_KEYS: string[] = CABTYPE_KEYS.map(baseFareKey);
-
-/**
- * The app shows the rider max(per-km price, base fare). Unlike per-km rates
- * there is no fallback chain: a missing key, or 0, means no minimum.
- */
-export const resolveBaseFare = (rates: RatesMap, key: Cabtype): number =>
-  parseRate(rates[baseFareKey(key)]) ?? 0;
-
-/** What the rider is quoted for a trip, base fare applied. */
-export const quotedFare = (ratePerKm: number, distanceInKm: number, baseFare: number): number =>
-  Math.max(computeFare(ratePerKm, distanceInKm), baseFare);
-
-/**
- * The fallback chain the app walks when resolving a per-km rate: it takes the
- * first key in the chain with a value > 0.
- */
-export const RATE_FALLBACK_CHAIN: Record<Cabtype, string[]> = {
-  mini_ac:       ['mini_ac', 'mini', 'ac'],
-  mini_nonac:    ['mini_nonac', 'mini', 'regular'],
-  comfort_ac:    ['comfort_ac', 'comfort', 'ac'],
-  comfort_nonac: ['comfort_nonac', 'comfort', 'regular'],
-  car_delivery:  ['car_delivery', 'deliver', 'delivery'],
-  bike_delivery: ['bike_delivery', 'bike', 'deliver'],
-  rickshaw:      ['rickshaw', 'mini'],
-  bike:          ['bike'],
-};
-
-export interface ResolvedRate {
-  /** The rate the app will actually charge, or null when nothing resolves. */
-  value: number | null;
-  /** Which key the value came from — may differ from the cabtype requested. */
-  sourceKey: string | null;
-  /** True when the cabtype's own key is unset and a fallback supplied the value. */
-  fromFallback: boolean;
-  /** True when no key in the chain has a value: the app shows no fare and the
-   *  rider cannot book this type at all. */
-  missing: boolean;
-}
-
-/** Resolve a cabtype's effective rate exactly the way the app does. */
-export const resolveRate = (rates: RatesMap, key: Cabtype): ResolvedRate => {
-  for (const candidate of RATE_FALLBACK_CHAIN[key]) {
-    const value = parseRate(rates[candidate]);
-    if (value !== null) {
-      return { value, sourceKey: candidate, fromFallback: candidate !== key, missing: false };
-    }
-  }
-  return { value: null, sourceKey: null, fromFallback: false, missing: true };
-};
-
-// ─── Commission ──────────────────────────────────────────────────────────────
-
-export type CommissionKey = 'comission' | 'ctc_commission';
-
-/**
- * `comission` is spelt with one "m" in the live document and is the canonical
- * key; the app accepts two older spellings behind it. There is no hard-coded
- * default behind either chain — with nothing set, drivers cannot offer on or
- * complete rides at all.
- */
-export const COMMISSION_CHAIN: Record<CommissionKey, string[]> = {
-  comission: ['comission', 'commission', 'commissionRate'],
-  ctc_commission: ['ctc_commission', 'ctcCommission'],
-};
-
-export const COMMISSION_KEYS = Object.keys(COMMISSION_CHAIN) as CommissionKey[];
-
-export const COMMISSION_META: Record<CommissionKey, { label: string; description: string }> = {
-  comission: {
-    label: 'In-City Commission',
-    description: 'Taken from the driver’s wallet when an in-city ride completes. Stored as a decimal (0.1 = 10%); enter a whole percentage.',
-  },
-  ctc_commission: {
-    label: 'City-to-City Commission',
-    description: 'Taken on city-to-city rides and on every confirmed seat booking. Stored as a decimal (0.05 = 5%); enter a whole percentage.',
-  },
 };
 
 /** The app reads commission with parseFloat and accepts either 0.1 or 10 for 10%. */
@@ -310,167 +204,6 @@ export const parseCommission = (v: unknown): number | null => {
   if (n <= 1) return n;
   if (n < 100) return n / 100;
   return null;
-};
-
-export const resolveCommission = (rates: RatesMap, key: CommissionKey): ResolvedRate => {
-  for (const candidate of COMMISSION_CHAIN[key]) {
-    const value = parseCommission(rates[candidate]);
-    if (value !== null) {
-      return { value, sourceKey: candidate, fromFallback: candidate !== key, missing: false };
-    }
-  }
-  return { value: null, sourceKey: null, fromFallback: false, missing: true };
-};
-
-// ─── Legacy rate keys ────────────────────────────────────────────────────────
-
-/** Keys the current app reads by name. These are never deleted. */
-export const CANONICAL_RATE_KEYS: string[] = [...CABTYPE_KEYS, ...BASE_FARE_KEYS, ...COMMISSION_KEYS];
-
-export interface LegacyRateKeyMeta {
-  key: string;
-  reason: string;
-}
-
-/**
- * Keys left in `rates/rates` by app versions that no longer exist. Several of
- * them still sit in a live fallback chain, so a cabtype with no rate of its own
- * may be priced entirely from one — deleting such a key without first writing
- * its value onto the canonical key takes the price away with it.
- * `rateKeyImpact` reports exactly that before anything is removed.
- */
-export const LEGACY_RATE_KEYS: LegacyRateKeyMeta[] = [
-  { key: 'mini',           reason: 'Old single Mini rate, from before Mini split into AC and Non AC. Still the fallback for mini_ac, mini_nonac and rickshaw.' },
-  { key: 'regular',        reason: 'Old non-AC sedan rate. Still the fallback for comfort_nonac and mini_nonac.' },
-  { key: 'ac',             reason: 'Old AC sedan rate. Still the fallback for comfort_ac and mini_ac.' },
-  { key: 'comfort',        reason: 'Tier-wide Comfort rate, from before the AC split. Still the fallback for comfort_ac and comfort_nonac.' },
-  { key: 'deliver',        reason: 'Old delivery rate. Still the fallback for car_delivery and bike_delivery.' },
-  { key: 'delivery',       reason: 'Alternate spelling of the old delivery rate. Last fallback for car_delivery.' },
-  { key: 'freight',        reason: 'Freight was removed from the app — nothing reads this key any more.' },
-  { key: 'city-to-city',   reason: 'Unused: city-to-city fares are set by the passenger, not from a per-km rate.' },
-  { key: 'commission',     reason: 'Older spelling of the in-city commission. The canonical key is comission, with one "m".' },
-  { key: 'commissionRate', reason: 'Older spelling of the in-city commission. The canonical key is comission, with one "m".' },
-  { key: 'ctcCommission',  reason: 'Older spelling of the city-to-city commission. The canonical key is ctc_commission.' },
-];
-
-export const LEGACY_RATE_KEY_SET = new Set(LEGACY_RATE_KEYS.map(k => k.key));
-
-/** A value that must be written onto a canonical key before a legacy key goes. */
-export interface RatePromotion {
-  /** The canonical key to write. */
-  target: string;
-  /** What that key is being priced at right now, through the legacy key. */
-  value: number;
-  /** Human label of what is being rescued. */
-  label: string;
-  /** Commissions are stored as a decimal fraction rather than a per-km rate. */
-  isCommission: boolean;
-}
-
-export interface RateKeyImpact {
-  /** Canonical keys priced from this legacy key right now. */
-  promotions: RatePromotion[];
-  /** Canonical keys that would be left with no value at all if it were deleted
-   *  without promoting first. */
-  breaks: string[];
-  /** Nothing currently depends on this key — it can simply go. */
-  safe: boolean;
-}
-
-/**
- * What deleting one legacy key from `rates/rates` would do to the prices the
- * app actually charges. A key is only "safe" when no canonical key resolves
- * through it.
- */
-export const rateKeyImpact = (rates: RatesMap, key: string): RateKeyImpact => {
-  const promotions: RatePromotion[] = [];
-  const breaks: string[] = [];
-
-  const without: RatesMap = { ...rates };
-  delete without[key];
-
-  for (const meta of CABTYPES) {
-    const before = resolveRate(rates, meta.key);
-    if (before.sourceKey !== key) continue;
-    promotions.push({ target: meta.key, value: before.value!, label: meta.label, isCommission: false });
-    if (resolveRate(without, meta.key).missing) breaks.push(meta.key);
-  }
-
-  for (const ck of COMMISSION_KEYS) {
-    const before = resolveCommission(rates, ck);
-    if (before.sourceKey !== key) continue;
-    promotions.push({ target: ck, value: before.value!, label: COMMISSION_META[ck].label, isCommission: true });
-    if (resolveCommission(without, ck).missing) breaks.push(ck);
-  }
-
-  return { promotions, breaks, safe: promotions.length === 0 };
-};
-
-export interface RateCleanupPlan {
-  /** Legacy keys actually present in the document. */
-  deletions: string[];
-  /**
-   * Canonical keys currently priced through one of those legacy keys. Each must
-   * be written with its present value before the deletions land, or the price
-   * disappears with the key.
-   */
-  promotions: RatePromotion[];
-  /**
-   * Canonical keys that already resolve to nothing. The cleanup neither causes
-   * nor fixes these — they need a rate typed in — but an admin about to edit
-   * this document should see them.
-   */
-  alreadyBroken: string[];
-  /** Canonical keys that would still resolve to nothing once the plan applies. */
-  wouldBreak: string[];
-}
-
-/**
- * Work out how to remove every legacy key from `rates/rates` without changing a
- * single price the app charges.
- *
- * The order matters. Promotions are computed against the document as it stands,
- * so each canonical key captures the value it is being charged at right now;
- * once those are written, nothing resolves through a legacy key any more and
- * all the deletions are safe to apply together in one atomic update.
- */
-export const buildRateCleanupPlan = (rates: RatesMap): RateCleanupPlan => {
-  const deletions = LEGACY_RATE_KEYS
-    .map(k => k.key)
-    .filter(k => rates[k] !== undefined);
-
-  const promotions: RatePromotion[] = [];
-  const alreadyBroken: string[] = [];
-
-  for (const meta of CABTYPES) {
-    const r = resolveRate(rates, meta.key);
-    if (r.missing) { alreadyBroken.push(meta.key); continue; }
-    // A fallback onto another *canonical* key (bike_delivery → bike) survives
-    // the cleanup untouched, so only legacy sources need rescuing.
-    if (r.sourceKey && r.sourceKey !== meta.key && LEGACY_RATE_KEY_SET.has(r.sourceKey)) {
-      promotions.push({ target: meta.key, value: r.value!, label: meta.label, isCommission: false });
-    }
-  }
-
-  for (const ck of COMMISSION_KEYS) {
-    const r = resolveCommission(rates, ck);
-    if (r.missing) { alreadyBroken.push(ck); continue; }
-    if (r.sourceKey && r.sourceKey !== ck && LEGACY_RATE_KEY_SET.has(r.sourceKey)) {
-      promotions.push({ target: ck, value: r.value!, label: COMMISSION_META[ck].label, isCommission: true });
-    }
-  }
-
-  // Prove the plan: apply it to a copy and check nothing lost its price.
-  const after: RatesMap = { ...rates };
-  for (const p of promotions) after[p.target] = p.value;
-  for (const key of deletions) delete after[key];
-
-  const wouldBreak = [
-    ...CABTYPES.filter(m => resolveRate(after, m.key).missing).map(m => m.key),
-    ...COMMISSION_KEYS.filter(ck => resolveCommission(after, ck).missing),
-  ].filter(k => !alreadyBroken.includes(k));
-
-  return { deletions, promotions, alreadyBroken, wouldBreak };
 };
 
 // ─── Driver vehicle → ride types served ──────────────────────────────────────

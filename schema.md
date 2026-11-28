@@ -40,8 +40,7 @@ number stored where a string is expected will silently break a flow.
   `serverTimestamp()` (`submittedAt`, `lastLoginAt`, `updatedAt`, …) are
   **Firestore Timestamps**. The tables below say which. Handle both when
   displaying dates.
-- **Money** is a number of whole rupees, except in `rates/rates`, where values
-  are often **strings** (see §3.4).
+- **Money** is a number of whole rupees.
 - **Never hard-delete** users, rides, wallets or ledger entries from the portal.
   History and wallet balances are reconstructed from them.
 
@@ -237,40 +236,16 @@ entries, minus `ctc_commission_refund` amounts, per period / per driver.
 
 ---
 
-### 3.4 `rates/rates` — fares and commission (single document)
+### 3.4 `rates/rates` — **deleted on 2026-11-26**
 
-**Values are read with `parseFloat`/`Number`, so numbers or numeric strings
-both work** — the existing document mixes both. Keep new values consistent
-with what's already there.
-
-| Key | Current value | Used for |
-|---|---|---|
-| `comission` *(one "m" — do not rename without also keeping this key)* | `"0.1"` | **In-city commission**, 10%. Accepts `0.1` or `10`. |
-| `ctc_commission` | `"0.05"` | **City-to-city commission**, 5%. Same format. |
-| `mini_ac` | `55` | PKR per km, Mini with AC |
-| `mini_nonac` | `50` | Mini without AC |
-| `comfort_ac` | `85` | Comfort with AC |
-| `comfort_nonac` | `80` | Comfort without AC |
-| `car_delivery` | *(not set)* | Falls back to `deliver`, then `delivery` |
-| `bike_delivery` | *(not set)* | Falls back to `bike`, then `deliver` |
-| `rickshaw` | `50` | Falls back to `mini` |
-| `bike` | `30` | |
-| `deliver` | `"100"` | Legacy; still used as a fallback |
-| `mini` | `"35"` | Legacy; fallback for Mini and rickshaw |
-| `ac`, `regular` | `"150"`, `"100"` | Legacy (old Comfort AC / non-AC); fallbacks only |
-| `freight` | `"300"` | **Unused** — freight was removed |
-| `city-to-city` | `"80"` | **Unused** by the app (city-to-city fares are set by the rider) |
-
-The app also accepts `commission` or `commissionRate` for the in-city rate and
-`ctcCommission` for the city rate, but **`comission` and `ctc_commission` are
-the canonical keys**.
-
-**Portal must:** provide an editor for at least `comission`, `ctc_commission`,
-`mini_ac`, `mini_nonac`, `comfort_ac`, `comfort_nonac`, `car_delivery`,
-`bike_delivery`, `rickshaw`, `bike`. Validate commission as a fraction between
-0 and 1 (or a percentage 1–99). There is **no hard-coded fallback** in the app:
-if a commission key is missing or invalid, drivers can't offer or complete
-rides until it's fixed.
+This single document once held the flat per-km rates, base fares and
+commission (`comission`, `ctc_commission`, `mini_ac`, `base_mini_ac`, …). It
+was deleted at the owner's request once every national price and both
+commissions were set on District Fares (`fareZones`). The app and Cloud
+Functions still try it as a last fallback and read a missing document as
+empty, so nothing breaks — but **don't recreate it**: set prices and
+commission in `fareZones`. A ride type with no district or national price has
+no fare, and with no commission drivers can't offer or complete rides.
 
 ---
 
@@ -423,7 +398,7 @@ driver's balance must cover `ctc_commission` × `seats × farePerSeat`.
 | Rider-posted ride (§3.8) | Driver taps **Complete** | app → `wallets/{driver}/entries/ctc_{rideId}` | never (only charged on completion) |
 | Driver-posted trip (§3.10) | Each booking **confirmed** | server → `entries/trip_{bookingId}_{ms}` | automatically when the booking **or** the whole trip is cancelled |
 
-Rate = `rates/rates.ctc_commission` at the time of the charge.
+Rate = the district's `ctcCommission` in `fareZones`, else the national one, at the time of the charge.
 
 ---
 
@@ -446,21 +421,6 @@ update `status`.
 Present in the database (fields `title`, `description`, `status`, `score`,
 `history`, …). The mobile app never reads or writes it; presumably the
 portal's own. Leave as is.
-
-### 3.15 `TestRates/{autoId}` — fare experiments (portal only, not used by the app)
-
-One document per region, written by the portal's **Graphs** page. Nothing
-here affects real fares; `rates/rates` (§3.4) is still what the app charges.
-
-| Field | Type | Meaning |
-|---|---|---|
-| `name` | string | Region name |
-| `points` | array of `{ id, distance, rate, label? }` | Observed fares: `distance` in km, `rate` in PKR |
-| `curve` | `{ minFare, threshold, perKm, cuts }` | Candidate curve: `minFare` up to `threshold` km, then `perKm` for each km beyond it |
-| `curve.cuts` | array of `{ fromKm, perKm }`, ascending | From `fromKm` on, each further km costs this cut's `perKm`. The fare carries on from where the previous stretch ended, so it never jumps |
-| `createdAt`, `updatedAt` | Timestamp | `serverTimestamp()` |
-
-Covered by the admin-only catch-all rule; no rules change needed.
 
 ---
 
@@ -521,7 +481,7 @@ with `updatedAt` older than 30 minutes.
 
 ## 5. Suggested portal features (checklist)
 
-- [ ] **Rates & commission editor** for `rates/rates` (§3.4), with validation.
+- [x] ~~Rates & commission editor for `rates/rates`~~ — superseded by District Fares (`fareZones`); the document is deleted (§3.4).
 - [ ] **App version editor** for `config/appVersion` (§3.5), with a warning on `minVersion`.
 - [ ] **Driver applications queue**: `driverProfileRequests` where `status == "pending"`; approve/reject exactly as in §3.2.
 - [ ] **Identity verification queue**: `users` where `verificationSubmitted == true && verificationStatus == "unverified"`; verify/reject as in §3.1.
@@ -542,9 +502,8 @@ with `updatedAt` older than 30 minutes.
    the portal must sign in through Firebase Auth with an account carrying
    the `admin: true` custom claim. Without it, every portal read and write
    is refused.
-2. **`comission` is spelt with one "m"** in `rates/rates`. Keep that key. If
-   the portal renames it, also keep writing the old key, or the app stops
-   finding the in-city commission.
+2. **Don't recreate `rates/rates`** (§3.4). Prices and commission live in
+   `fareZones`; the old document was deleted on 2026-11-26.
 3. **Don't edit `seatsLeft`, offer arrays, or ride statuses by hand** — they
    are maintained by transactions in the app and server.
 4. **Status spellings are exact**: `pending`, `approved`, `rejected`,

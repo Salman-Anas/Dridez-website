@@ -61,19 +61,9 @@ export const UserDetailsEditor: React.FC<{
 
         <div className="modal-body nt-body">
           <section className="nt-block">
-            <div className="ue-row">
-              <div>
-                <label className="nt-label" htmlFor="ue-firstName">First name</label>
-                <input className="form-input" autoComplete="off" {...field('firstName')} />
-              </div>
-              <div>
-                <label className="nt-label" htmlFor="ue-lastName">Last name</label>
-                <input className="form-input" autoComplete="off" {...field('lastName')} />
-              </div>
-            </div>
-            <label className="nt-label ue-gap" htmlFor="ue-verifiedName">Name on ID</label>
+            <label className="nt-label" htmlFor="ue-verifiedName">Name on ID</label>
             <input className="form-input" autoComplete="off" {...field('verifiedName')} />
-            <p className="nt-hint">As printed on the CNIC.</p>
+            <p className="nt-hint">As printed on the CNIC. It&apos;s the user&apos;s name everywhere in the app.</p>
           </section>
 
           <section className="nt-block">

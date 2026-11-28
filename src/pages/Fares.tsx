@@ -10,9 +10,9 @@ import {
 import { db } from '../firebase';
 import { useAdminLabel } from '../utils/adminAuthContext';
 import {
-  CITY_TYPES, DISTRICTS, NATIONAL_ZONE, PROVINCES, SEAT_SHARE, VEHICLE_TYPES,
-  cleanRule, copyRule, emptyRule, fareForRule, parseCommission, roundFare,
-  type FareRule, type FareZoneDoc,
+  BANDS, CITY_TYPES, DISTRICTS, NATIONAL_ZONE, PROVINCES, SEAT_SHARE, VEHICLE_TYPES,
+  cleanHours, cleanRule, copyRule, emptyHours, emptyRule, fareForRule, minutesOf, parseCommission, roundFare,
+  type FareBand, type FareBandDoc, type FareHours, type FareRule, type FareZoneDoc,
 } from '../utils/fareZones';
 
 /* ─── Helpers ──────────────────────────────────────────────────────────────── */
@@ -22,25 +22,56 @@ const zoneName = (id: string): string =>
 
 const pkr = (n: number) => 'PKR ' + Math.round(n).toLocaleString();
 
-/** What's being edited: each type either has its own rule or follows the national one. */
-interface Draft {
+/** One band's prices: each type either has its own rule or follows another price (null). */
+interface RuleSet {
   vehicles: Record<string, FareRule | null>;
   cityToCity: Record<string, FareRule | null>;
+}
+
+/** What's being edited. The top-level vehicles / cityToCity are the day prices. */
+interface Draft extends RuleSet {
+  night: RuleSet;
+  peak: RuleSet;
+  /** When night and peak apply; null = no hours of its own (a district then uses national's). */
+  hours: FareHours | null;
   /** Percent as typed ("10"), '' for "follow national". */
   commission: string;
   ctcCommission: string;
 }
 
-function toDraft(d: FareZoneDoc | undefined): Draft {
+type Group = 'vehicles' | 'cityToCity';
+
+function toRuleSet(d: FareBandDoc | undefined): RuleSet {
   const vehicles: Record<string, FareRule | null> = {};
   for (const v of VEHICLE_TYPES) vehicles[v.key] = cleanRule(d?.vehicles?.[v.key]);
   const cityToCity: Record<string, FareRule | null> = {};
   for (const c of CITY_TYPES) cityToCity[c.key] = cleanRule(d?.cityToCity?.[c.key]);
+  return { vehicles, cityToCity };
+}
+
+function toDraft(d: FareZoneDoc | undefined): Draft {
   const pct = (v: unknown) => {
     const r = parseCommission(v);
     return r == null ? '' : String(Math.round(r * 10000) / 100);
   };
-  return { vehicles, cityToCity, commission: pct(d?.commission), ctcCommission: pct(d?.ctcCommission) };
+  return {
+    ...toRuleSet(d),
+    night: toRuleSet(d?.night),
+    peak: toRuleSet(d?.peak),
+    hours: cleanHours(d?.hours),
+    commission: pct(d?.commission),
+    ctcCommission: pct(d?.ctcCommission),
+  };
+}
+
+/** The rules of one band of a draft. */
+const rulesOf = (d: Draft, band: FareBand): RuleSet => (band === 'day' ? d : d[band]);
+
+/** A draft with one rule of one band replaced. */
+function withRule(d: Draft, band: FareBand, group: Group, key: string, r: FareRule | null): Draft {
+  if (band === 'day') return { ...d, [group]: { ...d[group], [key]: r } };
+  const set = d[band];
+  return { ...d, [band]: { ...set, [group]: { ...set[group], [key]: r } } };
 }
 
 /** The document to store for a draft — only the types with a price of their own. */
@@ -63,6 +94,9 @@ function fromDraft(id: string, draft: Draft): Record<string, unknown> {
     province: district?.province ?? '',
     vehicles: pick(draft.vehicles),
     cityToCity: pick(draft.cityToCity),
+    night: { vehicles: pick(draft.night.vehicles), cityToCity: pick(draft.night.cityToCity) },
+    peak: { vehicles: pick(draft.peak.vehicles), cityToCity: pick(draft.peak.cityToCity) },
+    hours: draft.hours ? cleanHours(draft.hours) : null,
     commission: fraction(draft.commission),
     ctcCommission: fraction(draft.ctcCommission),
   };
@@ -82,8 +116,23 @@ function problems(draft: Draft): string[] {
       seen.add(s.fromKm);
     }
   };
-  for (const v of VEHICLE_TYPES) check(v.label, draft.vehicles[v.key]);
-  for (const c of CITY_TYPES) check(`City to city · ${c.label}`, draft.cityToCity[c.key]);
+  for (const b of BANDS) {
+    const set = rulesOf(draft, b.key);
+    const tag = b.key === 'day' ? '' : ` (${b.label.toLowerCase()})`;
+    for (const v of VEHICLE_TYPES) check(v.label + tag, set.vehicles[v.key]);
+    for (const c of CITY_TYPES) check(`City to city · ${c.label}${tag}`, set.cityToCity[c.key]);
+  }
+  if (draft.hours) {
+    const { nightFrom, nightTo, peaks } = draft.hours;
+    if (nightFrom || nightTo) {
+      if (minutesOf(nightFrom) == null || minutesOf(nightTo) == null) out.push('Night hours: enter both a start and an end time');
+      else if (nightFrom === nightTo) out.push('Night hours: the start and end are the same');
+    }
+    peaks.forEach((w, i) => {
+      if (minutesOf(w.from) == null || minutesOf(w.to) == null) out.push(`Peak window ${i + 1}: enter both a start and an end time`);
+      else if (w.from === w.to) out.push(`Peak window ${i + 1}: the start and end are the same`);
+    });
+  }
   for (const [label, pct] of [['In-city commission', draft.commission], ['City-to-city commission', draft.ctcCommission]]) {
     const n = Number(pct);
     if (pct.trim() && !(Number.isFinite(n) && n > 0 && n < 100)) out.push(`${label}: enter a percentage between 0 and 100`);
@@ -121,14 +170,20 @@ const RuleEditor: React.FC<{
   label: string;
   hint?: string;
   rule: FareRule | null;
-  /** What applies when this zone has no rule of its own (the national one). */
+  /** What applies when this zone has no rule of its own (the national one, or the day price). */
   inherited: FareRule | null;
-  isNational: boolean;
+  /** False when the rule can't follow anything else (the national day price). */
+  canFollow: boolean;
+  /** The toggle's text while following, e.g. "Uses national price". */
+  followLabel: string;
+  /** Shown in place of example fares when nothing prices the type. */
+  noneText: string;
   allowSteps: boolean;
   examples: number[];
   onChange: (r: FareRule | null) => void;
-}> = ({ label, hint, rule, inherited, isNational, allowSteps, examples, onChange }) => {
+}> = ({ label, hint, rule, inherited, canFollow, followLabel, noneText, allowSteps, examples, onChange }) => {
   const own = rule != null;
+  const locked = canFollow && !own;
   const shown = rule ?? inherited ?? emptyRule();
   const set = (patch: Partial<FareRule>) => onChange({ ...(rule ?? emptyRule()), ...patch });
   const effective = cleanRule(shown);
@@ -140,22 +195,22 @@ const RuleEditor: React.FC<{
           <div className="fz-rule-title">{label}</div>
           {hint && <div className="fz-rule-hint">{hint}</div>}
         </div>
-        {!isNational && (
+        {canFollow && (
           <label className="fz-toggle">
             <input
               type="checkbox"
               checked={own}
               onChange={e => onChange(e.target.checked ? copyRule(inherited ?? emptyRule()) : null)}
             />
-            <span>{own ? 'Own price' : 'Uses national price'}</span>
+            <span>{own ? 'Own price' : followLabel}</span>
           </label>
         )}
       </div>
 
       <div className="fz-rule-fields">
-        <NumField label="Base fare" prefix="PKR" value={shown.base} disabled={!isNational && !own} onChange={n => set({ base: n })} />
-        <NumField label="Base fare covers up to" suffix="km" value={shown.thresholdKm} disabled={!isNational && !own} onChange={n => set({ thresholdKm: n })} />
-        <NumField label="Then per km" prefix="PKR" suffix="/km" value={shown.perKm} disabled={!isNational && !own} onChange={n => set({ perKm: n })} />
+        <NumField label="Base fare" prefix="PKR" value={shown.base} disabled={locked} onChange={n => set({ base: n })} />
+        <NumField label="Base fare covers up to" suffix="km" value={shown.thresholdKm} disabled={locked} onChange={n => set({ thresholdKm: n })} />
+        <NumField label="Then per km" prefix="PKR" suffix="/km" value={shown.perKm} disabled={locked} onChange={n => set({ perKm: n })} />
       </div>
 
       {allowSteps && (
@@ -163,12 +218,12 @@ const RuleEditor: React.FC<{
           {shown.steps.map((s, i) => (
             <div className="fz-step" key={i}>
               <span className="fz-step-label">From</span>
-              <NumField label="" suffix="km" value={s.fromKm} disabled={!isNational && !own}
+              <NumField label="" suffix="km" value={s.fromKm} disabled={locked}
                 onChange={n => set({ steps: shown.steps.map((x, j) => (j === i ? { ...x, fromKm: n } : x)) })} />
               <span className="fz-step-label">charge</span>
-              <NumField label="" prefix="PKR" suffix="/km" value={s.perKm} disabled={!isNational && !own}
+              <NumField label="" prefix="PKR" suffix="/km" value={s.perKm} disabled={locked}
                 onChange={n => set({ steps: shown.steps.map((x, j) => (j === i ? { ...x, perKm: n } : x)) })} />
-              {(isNational || own) && (
+              {!locked && (
                 <button className="fz-icon-btn" title="Remove this rate change"
                   onClick={() => set({ steps: shown.steps.filter((_, j) => j !== i) })}>
                   <X size={14} />
@@ -176,7 +231,7 @@ const RuleEditor: React.FC<{
               )}
             </div>
           ))}
-          {(isNational || own) && (
+          {!locked && (
             <button
               className="fz-link-btn"
               onClick={() => {
@@ -195,9 +250,7 @@ const RuleEditor: React.FC<{
           ? examples.map(km => (
               <span key={km} className="fz-example">{km} km ≈ <strong>{pkr(roundFare(fareForRule(effective, km)))}</strong></span>
             ))
-          : <span className="fz-example fz-example-none">
-              {isNational ? 'Not set — the app uses the old rate from Settings' : 'No price'}
-            </span>}
+          : <span className="fz-example fz-example-none">{noneText}</span>}
       </div>
     </div>
   );
@@ -235,6 +288,94 @@ const SharingTable: React.FC<{ privateRule: FareRule | null; examples: number[] 
       ) : (
         <div className="fz-examples"><span className="fz-example fz-example-none">Set the private car fare first</span></div>
       )}
+    </div>
+  );
+};
+
+/* ─── Night and peak hours ─────────────────────────────────────────────────── */
+
+const TimeField: React.FC<{ label: string; value: string; disabled?: boolean; onChange: (v: string) => void }> = ({ label, value, disabled, onChange }) => (
+  <label className="fz-field">
+    {label && <span className="fz-field-label">{label}</span>}
+    <span className="fz-input-wrap">
+      <input type="time" className="fz-input" value={value} disabled={disabled} onChange={e => onChange(e.target.value)} />
+    </span>
+  </label>
+);
+
+const describeHours = (h: FareHours | null): string => {
+  if (!h) return 'None — the day price applies all day';
+  const parts: string[] = [];
+  if (h.nightFrom && h.nightTo) parts.push(`Night ${h.nightFrom}–${h.nightTo}`);
+  if (h.peaks.length) parts.push('Peak ' + h.peaks.map(w => `${w.from}–${w.to}`).join(', '));
+  return parts.length ? parts.join(' · ') : 'None — the day price applies all day';
+};
+
+const HoursEditor: React.FC<{
+  hours: FareHours | null;
+  /** National's hours, for a district that has none of its own. */
+  inherited: FareHours | null;
+  isNational: boolean;
+  onChange: (h: FareHours | null) => void;
+}> = ({ hours, inherited, isNational, onChange }) => {
+  const own = hours != null;
+  const shown = hours ?? inherited ?? emptyHours();
+  const set = (patch: Partial<FareHours>) => onChange({ ...shown, ...patch });
+  const locked = !own;
+
+  return (
+    <div className={`fz-rule fz-hours ${own ? 'fz-rule-own' : 'fz-rule-inherited'}`}>
+      <div className="fz-rule-head">
+        <div>
+          <div className="fz-rule-title">Night and peak hours</div>
+          <div className="fz-rule-hint">
+            Pakistan time. Peak hours win over the night. {own ? '' : isNational ? '' : `National: ${describeHours(inherited)}`}
+          </div>
+        </div>
+        <label className="fz-toggle">
+          <input
+            type="checkbox"
+            checked={own}
+            onChange={e => onChange(e.target.checked ? { ...shown, peaks: shown.peaks.map(w => ({ ...w })) } : null)}
+          />
+          <span>{own ? (isNational ? 'Hours set' : 'Own hours') : isNational ? 'No night or peak hours' : 'Uses national hours'}</span>
+        </label>
+      </div>
+
+      {(own || !isNational) && (
+        <>
+          <div className="fz-rule-fields fz-hours-night">
+            <TimeField label="Night starts" value={shown.nightFrom} disabled={locked} onChange={v => set({ nightFrom: v })} />
+            <TimeField label="Night ends" value={shown.nightTo} disabled={locked} onChange={v => set({ nightTo: v })} />
+          </div>
+          <div className="fz-steps">
+            {shown.peaks.map((w, i) => (
+              <div className="fz-step fz-peak" key={i}>
+                <span className="fz-step-label">Peak from</span>
+                <TimeField label="" value={w.from} disabled={locked}
+                  onChange={v => set({ peaks: shown.peaks.map((x, j) => (j === i ? { ...x, from: v } : x)) })} />
+                <span className="fz-step-label">to</span>
+                <TimeField label="" value={w.to} disabled={locked}
+                  onChange={v => set({ peaks: shown.peaks.map((x, j) => (j === i ? { ...x, to: v } : x)) })} />
+                {!locked && (
+                  <button className="fz-icon-btn" title="Remove this peak window"
+                    onClick={() => set({ peaks: shown.peaks.filter((_, j) => j !== i) })}>
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+            ))}
+            {!locked && (
+              <button className="fz-link-btn" onClick={() => set({ peaks: [...shown.peaks, { from: '08:00', to: '10:00' }] })}>
+                <Plus size={14} /> Add peak window
+              </button>
+            )}
+          </div>
+        </>
+      )}
+      <div className="fz-examples">
+        <span className="fz-example">In force: <strong>{describeHours(own ? cleanHours(hours) : inherited)}</strong></span>
+      </div>
     </div>
   );
 };
@@ -320,6 +461,7 @@ export const Fares: React.FC = () => {
   const [showApply, setShowApply] = useState(false);
   const [search, setSearch] = useState('');
   const [copyFrom, setCopyFrom] = useState('');
+  const [band, setBand] = useState<FareBand>('day');
   const [toast, setToast] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   const showToast = (type: 'success' | 'error', msg: string) => {
@@ -403,8 +545,13 @@ export const Fares: React.FC = () => {
     if (source !== NATIONAL_ZONE) {
       // A district only stores what differs; whatever it leaves to the
       // national price is copied as the national price.
-      for (const v of VEHICLE_TYPES) from.vehicles[v.key] ??= national.vehicles[v.key];
-      for (const c of CITY_TYPES) from.cityToCity[c.key] ??= national.cityToCity[c.key];
+      for (const b of BANDS) {
+        const to = rulesOf(from, b.key);
+        const nat = rulesOf(national, b.key);
+        for (const v of VEHICLE_TYPES) to.vehicles[v.key] ??= nat.vehicles[v.key];
+        for (const c of CITY_TYPES) to.cityToCity[c.key] ??= nat.cityToCity[c.key];
+      }
+      from.hours ??= national.hours;
       from.commission ||= national.commission;
       from.ctcCommission ||= national.ctcCommission;
     }
@@ -436,6 +583,29 @@ export const Fares: React.FC = () => {
       setApplying(false);
     }
   };
+
+  /** How a rule of the shown band behaves while it has no price of its own. */
+  const follow = (group: Group, key: string) => {
+    const dayOwn = draft[group][key] ?? (isNational ? null : national[group][key]);
+    if (band === 'day') {
+      return {
+        inherited: isNational ? null : national[group][key],
+        canFollow: !isNational,
+        followLabel: 'Uses national price',
+        noneText: isNational ? 'Not set — the app shows no fare for this type' : 'No price',
+      };
+    }
+    const natBand = isNational ? null : national[band][group][key];
+    return {
+      inherited: natBand ?? dayOwn,
+      canFollow: true,
+      followLabel: natBand ? `Uses national ${band === 'peak' ? 'peak' : 'night'} price` : 'Same as day price',
+      noneText: 'Same as the day price',
+    };
+  };
+  const shownRules = rulesOf(draft, band);
+  const bandMeta = BANDS.find(b => b.key === band)!;
+  const effectiveHours = draft.hours ?? (isNational ? null : national.hours);
 
   const customCount = Object.keys(zones).filter(id => id !== NATIONAL_ZONE).length;
   const listed = DISTRICTS.filter(d =>
@@ -542,6 +712,36 @@ export const Fares: React.FC = () => {
                 </div>
               )}
 
+              <h3 className="fz-section">Day, night and peak hours</h3>
+              <p className="fz-section-note">
+                Set when the night and peak prices apply, then pick a tab below to set each price. A type with no
+                night or peak price of its own costs its day price then.
+              </p>
+              <HoursEditor
+                hours={draft.hours}
+                inherited={isNational ? null : national.hours}
+                isNational={isNational}
+                onChange={h => edit(d => ({ ...d, hours: h }))}
+              />
+
+              <div className="fz-bands" role="tablist">
+                {BANDS.map(b => (
+                  <button
+                    key={b.key}
+                    role="tab"
+                    aria-selected={band === b.key}
+                    className={`fz-band ${band === b.key ? 'fz-band-active' : ''}`}
+                    onClick={() => setBand(b.key)}
+                  >
+                    {b.label}
+                  </button>
+                ))}
+              </div>
+              <p className="fz-section-note">
+                {bandMeta.label} prices — {bandMeta.hint}.
+                {band !== 'day' && !effectiveHours && ' No hours are set yet, so these prices are never used.'}
+              </p>
+
               <h3 className="fz-section">In-city vehicles</h3>
               <p className="fz-section-note">
                 The passenger pays the base fare for any trip up to the base-fare distance, then the per-km rate for
@@ -550,14 +750,13 @@ export const Fares: React.FC = () => {
               <div className="fz-rules">
                 {VEHICLE_TYPES.map(v => (
                   <RuleEditor
-                    key={v.key}
+                    key={band + v.key}
                     label={v.label}
-                    rule={draft.vehicles[v.key]}
-                    inherited={isNational ? null : national.vehicles[v.key]}
-                    isNational={isNational}
+                    rule={shownRules.vehicles[v.key]}
+                    {...follow('vehicles', v.key)}
                     allowSteps={false}
                     examples={[3, 5, 10, 20]}
-                    onChange={r => edit(d => ({ ...d, vehicles: { ...d.vehicles, [v.key]: r } }))}
+                    onChange={r => edit(d => withRule(d, band, 'vehicles', v.key, r))}
                   />
                 ))}
               </div>
@@ -572,19 +771,18 @@ export const Fares: React.FC = () => {
               <div className="fz-rules">
                 {CITY_TYPES.map(c => (
                   <RuleEditor
-                    key={c.key}
+                    key={band + c.key}
                     label={c.label}
                     hint={c.hint}
-                    rule={draft.cityToCity[c.key]}
-                    inherited={isNational ? null : national.cityToCity[c.key]}
-                    isNational={isNational}
+                    rule={shownRules.cityToCity[c.key]}
+                    {...follow('cityToCity', c.key)}
                     allowSteps
                     examples={[100, 250, 400, 800]}
-                    onChange={r => edit(d => ({ ...d, cityToCity: { ...d.cityToCity, [c.key]: r } }))}
+                    onChange={r => edit(d => withRule(d, band, 'cityToCity', c.key, r))}
                   />
                 ))}
                 <SharingTable
-                  privateRule={draft.cityToCity.private ?? (isNational ? null : national.cityToCity.private)}
+                  privateRule={shownRules.cityToCity.private ?? follow('cityToCity', 'private').inherited}
                   examples={[100, 250, 400]}
                 />
               </div>
@@ -592,7 +790,7 @@ export const Fares: React.FC = () => {
               <h3 className="fz-section">Commission</h3>
               <p className="fz-section-note">
                 {isNational
-                  ? 'Taken from the driver on each completed ride. Leave empty to keep the commission set in Settings.'
+                  ? 'Taken from the driver on each completed ride. Keep both set — with no commission, drivers can’t offer or complete rides.'
                   : 'Leave empty to use the national commission.'}
               </p>
               <div className="fz-rule-fields fz-commission">

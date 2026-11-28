@@ -13,8 +13,16 @@
  * A Rule is { base, thresholdKm, perKm, steps: [{ fromKm, perKm }] }: the
  * base fare up to thresholdKm, perKm after it, and each step changes the
  * per-km rate from its distance on. A district leaves out whatever should
- * follow the national price; the app then uses the national one (and, with
- * no national price either, the old flat rates in rates/rates).
+ * follow the national price; the app then uses the national one. With no
+ * national price either the type has no fare: the app's old fallback,
+ * rates/rates, was deleted on 2026-11-26.
+ *
+ * Those are the day prices. Since 2026-11-26 a document may also hold
+ * `night` and `peak` ({ vehicles, cityToCity }) and the `hours` they apply in:
+ * { nightFrom: "22:00", nightTo: "06:00", peaks: [{ from, to }] }, Pakistan
+ * time. Peak wins over night. In a band a type costs the district's band
+ * price, else national's band price, else its ordinary (day) price; a
+ * district without hours uses national's. Mirrors the app's fareBand().
  */
 
 import { DISTRICT_LIST } from '../data/districts';
@@ -33,11 +41,30 @@ export const PROVINCES: string[] = Array.from(new Set(DISTRICTS.map(d => d.provi
 export interface FareStep { fromKm: number; perKm: number }
 export interface FareRule { base: number; thresholdKm: number; perKm: number; steps: FareStep[] }
 
+export interface FareWindow { from: string; to: string }
+export interface FareHours { nightFrom: string; nightTo: string; peaks: FareWindow[] }
+
+/** The time-of-day bands. "day" is the ordinary price. */
+export type FareBand = 'day' | 'night' | 'peak';
+export const BANDS: { key: FareBand; label: string; hint: string }[] = [
+  { key: 'day', label: 'Day', hint: 'the ordinary price, whenever it is not night or peak hours' },
+  { key: 'night', label: 'Night', hint: 'during the night hours' },
+  { key: 'peak', label: 'Peak hours', hint: 'during any peak window — wins over night' },
+];
+
+export interface FareBandDoc {
+  vehicles?: Record<string, FareRule>;
+  cityToCity?: Record<string, FareRule>;
+}
+
 export interface FareZoneDoc {
   name?: string;
   province?: string;
   vehicles?: Record<string, FareRule>;
   cityToCity?: Record<string, FareRule>;
+  night?: FareBandDoc;
+  peak?: FareBandDoc;
+  hours?: FareHours | null;
   commission?: number | null;
   ctcCommission?: number | null;
 }
@@ -116,6 +143,31 @@ export function parseCommission(v: unknown): number | null {
   const rate = raw > 1 ? raw / 100 : raw;
   return rate < 1 ? rate : null;
 }
+
+const TIME = /^(\d{1,2}):(\d{2})$/;
+
+/** "22:00" → minutes after midnight, or null. */
+export function minutesOf(hhmm: unknown): number | null {
+  const m = TIME.exec(String(hhmm ?? '').trim());
+  if (!m) return null;
+  const h = Number(m[1]);
+  const min = Number(m[2]);
+  return h < 24 && min < 60 ? h * 60 + min : null;
+}
+
+/** Stored hours tidied up, or null when they set nothing (the app then uses national's). */
+export function cleanHours(h: unknown): FareHours | null {
+  if (!h || typeof h !== 'object') return null;
+  const o = h as Record<string, unknown>;
+  const peaks = (Array.isArray(o.peaks) ? o.peaks : [])
+    .filter((w: Record<string, unknown>) => minutesOf(w?.from) != null && minutesOf(w?.to) != null)
+    .map((w: Record<string, unknown>) => ({ from: String(w.from), to: String(w.to) }));
+  const night = minutesOf(o.nightFrom) != null && minutesOf(o.nightTo) != null;
+  if (!night && !peaks.length) return null;
+  return { nightFrom: night ? String(o.nightFrom) : '', nightTo: night ? String(o.nightTo) : '', peaks };
+}
+
+export const emptyHours = (): FareHours => ({ nightFrom: '22:00', nightTo: '06:00', peaks: [] });
 
 export const emptyRule = (): FareRule => ({ base: 0, thresholdKm: 0, perKm: 0, steps: [] });
 

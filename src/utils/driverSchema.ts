@@ -173,14 +173,18 @@ export const getModel = (a: DriverApplicationFields): string =>
 export const getVariant = (a: DriverApplicationFields): string =>
   (a.vehicleVariant || '').trim();
 
+/** The model year ("2018"), asked again since 2026-11-27; stored as `carYear`. */
+export const getYear = (a: DriverApplicationFields): string =>
+  (a.carYear === null || a.carYear === undefined ? '' : String(a.carYear)).trim();
+
 export const getEngineCc = (a: DriverApplicationFields): string => {
   if (a.engineCc === null || a.engineCc === undefined || a.engineCc === '') return '';
   return String(a.engineCc).trim();
 };
 
-/** "Toyota Corolla GLi" — whatever parts of it exist. */
+/** "Toyota Corolla GLi 2018" — whatever parts of it exist. */
 export const getVehicleTitle = (a: DriverApplicationFields): string =>
-  [getCompany(a), getModel(a), getVariant(a)].filter(Boolean).join(' ');
+  [getCompany(a), getModel(a), getVariant(a), getYear(a)].filter(Boolean).join(' ');
 
 // ─── Documents ───────────────────────────────────────────────────────────────
 

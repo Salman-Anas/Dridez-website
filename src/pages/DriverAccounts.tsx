@@ -4,7 +4,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import {
-  cabtypeLabel, formatPKR, resolveCommission, type RatesMap,
+  cabtypeLabel, formatPKR, parseCommission,
 } from '../utils/rideTaxonomy';
 import {
   getStatus, getUid, getVehicleTitle, getTierLabel,
@@ -26,6 +26,7 @@ import {
 } from '../utils/ledgerSchema';
 import { downloadWorkbook, exportFileName, type Cell } from '../utils/excelExport';
 import { DriverStatement } from '../components/LedgerStatements';
+import { NATIONAL_ZONE } from '../utils/fareZones';
 import {
   Wallet, Search, X, Loader, RefreshCw, AlertCircle, AlertTriangle,
   Calendar, Filter, ChevronRight, TrendingUp, TrendingDown, Car, Phone,
@@ -380,7 +381,7 @@ const AccountDrawer: React.FC<DrawerProps> = ({ row, periodLabel, ridesById, onC
                         <td className="num cell-dim">{formatPKR(m.fare)}</td>
                         <td className="num cell-dim">
                           {(m.rate * 100).toFixed(1)}%
-                          {!m.rateFromRide && <span className="da-rate-note" title="The ride recorded no rate, so the rate currently configured in Settings was used">*</span>}
+                          {!m.rateFromRide && <span className="da-rate-note" title="The ride recorded no rate, so the national commission currently set on District Fares was used">*</span>}
                         </td>
                         <td className="num da-missed">{formatPKR(m.amount)}</td>
                       </tr>
@@ -395,8 +396,8 @@ const AccountDrawer: React.FC<DrawerProps> = ({ row, periodLabel, ridesById, onC
                 </table>
                 {sortedMissed.some(m => !m.rateFromRide) && (
                   <p className="da-footnote">
-                    * the ride recorded no commission rate of its own, so the rate currently set in
-                    Settings was applied.
+                    * the ride recorded no commission rate of its own, so the national commission
+                    currently set on District Fares was applied.
                   </p>
                 )}
               </div>
@@ -539,17 +540,19 @@ export const DriverAccounts: React.FC = () => {
     setLoadError('');
     setRateNote(null);
     try {
-      const [ratesSnap, walletSnap, appSnap, rideSnap, c2cSnap] = await Promise.all([
-        getDoc(doc(db, 'rates', 'rates')),
+      const [nationalSnap, walletSnap, appSnap, rideSnap, c2cSnap] = await Promise.all([
+        getDoc(doc(db, 'fareZones', NATIONAL_ZONE)),
         getDocs(collection(db, 'wallets')),
         getDocs(collection(db, 'driverProfileRequests')),
         getDocs(collection(db, 'rides')),
         getDocs(collection(db, 'citytocity')),
       ]);
 
-      const rates: RatesMap = ratesSnap.exists() ? (ratesSnap.data() as RatesMap) : {};
-      const inCityRate = resolveCommission(rates, 'comission').value;
-      const ctcRate = resolveCommission(rates, 'ctc_commission').value;
+      // A ride with no rate of its own is charged the national commission set
+      // on District Fares.
+      const national = nationalSnap.exists() ? nationalSnap.data() : {};
+      const inCityRate = parseCommission(national.commission);
+      const ctcRate = parseCommission(national.ctcCommission);
       const unset = [
         inCityRate === null ? 'in-city' : null,
         ctcRate === null ? 'city-to-city' : null,
@@ -557,7 +560,7 @@ export const DriverAccounts: React.FC = () => {
       if (unset.length) {
         setRateNote(
           `No ${unset.join(' or ')} commission rate is configured, so missed commission cannot be ` +
-          'worked out for those cancelled rides. Set it on the Settings page.',
+          'worked out for those cancelled rides. Set the national commission on District Fares.',
         );
       }
 

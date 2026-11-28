@@ -70,16 +70,9 @@ export const DriverDetailsEditor: React.FC<{
         <div className="modal-body nt-body">
           <section className="nt-block">
             <h3 className="nt-label">Driver</h3>
-            <div className="ue-row">
-              <div>
-                <label className="nt-label" htmlFor="de-firstName">First name</label>
-                <input className="form-input" {...field('firstName')} />
-              </div>
-              <div>
-                <label className="nt-label" htmlFor="de-lastName">Last name</label>
-                <input className="form-input" {...field('lastName')} />
-              </div>
-            </div>
+            <label className="nt-label" htmlFor="de-name">Name on ID</label>
+            <input className="form-input" {...field('name')} />
+            <p className="nt-hint">As printed on the CNIC. It&apos;s the driver&apos;s name everywhere in the app.</p>
             <div className="ue-row ue-gap">
               <div>
                 <label className="nt-label" htmlFor="de-phone">Phone</label>
@@ -123,9 +116,15 @@ export const DriverDetailsEditor: React.FC<{
             </div>
             <div className="ue-row ue-gap">
               <div>
-                <label className="nt-label" htmlFor="de-variant">Variant</label>
+                <label className="nt-label" htmlFor="de-year">Year</label>
+                <input className="form-input" inputMode="numeric" maxLength={4} placeholder="e.g. 2018" {...field('year')} />
+              </div>
+              <div>
+                <label className="nt-label" htmlFor="de-variant">Variant (optional)</label>
                 <input className="form-input" {...field('variant')} />
               </div>
+            </div>
+            <div className="ue-row ue-gap">
               <div>
                 <label className="nt-label" htmlFor="de-engineCc">Engine (cc)</label>
                 <input className="form-input" inputMode="numeric" maxLength={4} {...field('engineCc')} />

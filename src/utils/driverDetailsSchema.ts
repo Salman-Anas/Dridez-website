@@ -1,7 +1,7 @@
 // ─── Editing a driver's details (dridez/schema.md §3.1, §3.2) ────────────────
 //
 // A driver's details live in two documents:
-//   • users/{uid}: the name, phone and CNIC. The application keeps copies of
+//   • users/{uid}: the name on the ID card, phone and CNIC. The application keeps copies of
 //     them (`fullName`, `phoneNumber`, `cnicNum`), so a change lands on both.
 //   • driverProfileRequests/{id}: the vehicle and who owns it. Ride matching
 //     reads the car class from here; `users.driverCarClass` mirrors it, and
@@ -16,10 +16,10 @@
 
 import { doc, writeBatch } from 'firebase/firestore';
 import { db } from '../firebase';
-import { bareDigits, CNIC_RULE, PHONE_RULE, takenBy } from './userDetailsSchema';
+import { bareDigits, CNIC_RULE, nameFields, PHONE_RULE, takenBy } from './userDetailsSchema';
 import {
   getCompany, getEngineCc, getModel, getOwnerCnic, getOwnerName, getOwnership, getSeats,
-  getVariant, getVehicle, getVehicleType,
+  getVariant, getVehicle, getVehicleType, getYear,
   type DriverApplicationFields, type DriverCarClass, type VehicleOwnership,
 } from './driverSchema';
 
@@ -30,8 +30,8 @@ export const SEAT_RANGE: Partial<Record<string, { min: number; max: number }>> =
 };
 
 export interface DriverDetails {
-  firstName: string;
-  lastName: string;
+  /** The name on the ID card — the account's only name. */
+  name: string;
   phone: string;
   cnic: string;
   /** Cars only: "mini" or "comfort". */
@@ -40,7 +40,10 @@ export interface DriverDetails {
   seats: string;
   company: string;
   model: string;
+  /** Optional since 2026-11-27 — may be left empty or cleared. */
   variant: string;
+  /** Model year, "2018"; stored as `carYear`. */
+  year: string;
   engineCc: string;
   plate: string;
   /** "" on applications from before the question was asked. */
@@ -52,6 +55,7 @@ export interface DriverDetails {
 /** The parts of `users/{uid}` the form reads. */
 export interface DriverAccountSource {
   name?: string;
+  verifiedName?: string;
   firstName?: string;
   lastName?: string;
   phone?: string;
@@ -66,11 +70,9 @@ export interface DriverDetailsChanges {
 
 /** The form's starting values: the account first, the application's copies after. */
 export const driverDetailsOf = (app: DriverApplicationFields, account: DriverAccountSource | null): DriverDetails => {
-  const [first = '', ...rest] = (account?.name || app.fullName || '').trim().split(/\s+/);
   const seats = getSeats(app);
   return {
-    firstName: account?.firstName ?? first,
-    lastName: account?.lastName ?? rest.join(' '),
+    name: (account?.verifiedName || account?.name || app.fullName || '').trim().replace(/\s+/g, ' '),
     phone: account?.phone || app.phoneNumber || '',
     cnic: account?.cnic || app.cnicNum || '',
     carClass: getVehicleType(app) === 'car' ? getVehicle(app).carClass : '',
@@ -78,6 +80,7 @@ export const driverDetailsOf = (app: DriverApplicationFields, account: DriverAcc
     company: getCompany(app),
     model: getModel(app),
     variant: getVariant(app),
+    year: getYear(app),
     engineCc: getEngineCc(app),
     plate: (app.carPlate || '').trim(),
     ownership: getOwnership(app) ?? '',
@@ -88,14 +91,14 @@ export const driverDetailsOf = (app: DriverApplicationFields, account: DriverAcc
 
 const tidy = (f: DriverDetails): DriverDetails => ({
   ...f,
-  firstName: f.firstName.trim(),
-  lastName: f.lastName.trim(),
+  name: f.name.trim().replace(/\s+/g, ' '),
   phone: bareDigits(f.phone),
   cnic: bareDigits(f.cnic),
   seats: f.seats.trim(),
   company: f.company.trim(),
   model: f.model.trim(),
   variant: f.variant.trim(),
+  year: f.year.trim(),
   engineCc: f.engineCc.trim().replace(/\s*cc$/i, ''),
   plate: f.plate.trim().toUpperCase(),
   // The owner's details are only kept when that isn't the driver, as in the app.
@@ -104,19 +107,21 @@ const tidy = (f: DriverDetails): DriverDetails => ({
 });
 
 const VEHICLE_TEXT: [keyof DriverDetails, string][] = [
-  ['company', 'The company'], ['model', 'The model'], ['variant', 'The variant'],
+  ['company', 'The company'], ['model', 'The model'], ['year', 'The year'],
   ['engineCc', 'The engine capacity'], ['plate', 'The number plate'],
 ];
 
 const problemWith = (f: DriverDetails, had: DriverDetails, vehicleType: string): string | null => {
-  if (!f.firstName) return 'Enter a first name.';
-  if (!f.lastName) return 'Enter a last name.';
+  if (f.name.length < 3) return 'Enter the name as printed on the CNIC.';
   if (f.phone !== had.phone && !PHONE_RULE.test(f.phone)) return 'The phone number must start with 03 and be 11 digits.';
   if ((f.cnic || had.cnic) && !CNIC_RULE.test(f.cnic)) return 'The CNIC must be 13 digits.';
 
   // Older applications may lack some of these; only refuse emptying a filled one.
   for (const [key, label] of VEHICLE_TEXT) {
     if (!f[key] && had[key]) return `${label} can't be left empty.`;
+  }
+  if (f.year && !(/^\d{4}$/.test(f.year) && Number(f.year) >= 1970 && Number(f.year) <= new Date().getFullYear() + 1)) {
+    return `The year must be between 1970 and ${new Date().getFullYear() + 1}.`;
   }
   if (f.engineCc && !/^\d{2,4}$/.test(f.engineCc)) return 'The engine capacity must be a number of cc, like 1300.';
   const range = SEAT_RANGE[vehicleType];
@@ -157,12 +162,10 @@ export const saveDriverDetails = async (args: {
   const changed = (key: keyof DriverDetails) => next[key] !== had[key];
   const out: DriverDetailsChanges = { account: {}, application: {} };
 
-  if (changed('firstName') || changed('lastName')) {
-    const name = `${next.firstName} ${next.lastName}`;
-    if (changed('firstName')) out.account.firstName = next.firstName;
-    if (changed('lastName')) out.account.lastName = next.lastName;
-    out.account.name = name;
-    out.application.fullName = name;
+  if (changed('name')) {
+    // One name per account: the one on the ID card, on every name field.
+    Object.assign(out.account, nameFields(next.name));
+    out.application.fullName = next.name;
   }
   if (changed('phone')) {
     out.account.phone = next.phone;
@@ -186,6 +189,7 @@ export const saveDriverDetails = async (args: {
     out.application.carModel = next.model;
   }
   if (changed('variant')) out.application.vehicleVariant = next.variant;
+  if (changed('year')) out.application.carYear = next.year;
   if (changed('engineCc')) out.application.engineCc = next.engineCc;
   if (changed('plate')) out.application.carPlate = next.plate;
   if (changed('ownership')) out.application.vehicleOwnership = next.ownership;

@@ -1,8 +1,10 @@
 // ─── Editing a user's details (dridez/schema.md §3.1) ────────────────────────
 //
-// What an admin may correct on `users/{uid}`: the name, the name on the ID
-// card, the phone, the CNIC and the address. Validated with the app's own
-// sign-up rules (dridez/screens/RegisterScreen.tsx). The email stays put: it
+// What an admin may correct on `users/{uid}`: the name on the ID card, the
+// phone, the CNIC and the address. An account has one name since 2026-11-26:
+// the name on its ID card, written to `name`, `verifiedName`, `firstName`
+// and `lastName` together (dridez/constants/nameOnId.ts). Validated with the
+// app's own sign-up rules (dridez/screens/RegisterScreen.tsx). The email stays put: it
 // is the Firebase Auth sign-in address, and changing the stored copy would not
 // change the login. Saving never touches the verification status.
 //
@@ -12,8 +14,7 @@ import { collection, doc, getDocs, limit, query, updateDoc, where } from 'fireba
 import { db } from '../firebase';
 
 export interface UserDetails {
-  firstName: string;
-  lastName: string;
+  /** The name on the ID card — the account's only name. */
   verifiedName: string;
   phone: string;
   cnic: string;
@@ -38,13 +39,17 @@ const MIN_ADDRESS_LENGTH = 10;
 /** Phone numbers and CNICs are typed with spaces and dashes; stored bare. */
 export const bareDigits = (v: string): string => v.replace(/[\s-]/g, '');
 
-/** The form's starting values. Older accounts only have `name`, so it is split. */
+/** The name fields of `users/{uid}`, all from the name on the ID card. */
+export const nameFields = (idName: string) => {
+  const clean = idName.trim().replace(/\s+/g, ' ');
+  const [first = '', ...rest] = clean.split(' ');
+  return { name: clean, verifiedName: clean, firstName: first, lastName: rest.join(' ') };
+};
+
+/** The form's starting values. Older accounts may only have `name`. */
 export const detailsOf = (u: UserDetailsSource): UserDetails => {
-  const [first = '', ...rest] = (u.name || '').trim().split(/\s+/);
   return {
-    firstName: u.firstName ?? first,
-    lastName: u.lastName ?? rest.join(' '),
-    verifiedName: u.verifiedName || '',
+    verifiedName: (u.verifiedName || u.name || '').trim().replace(/\s+/g, ' '),
     phone: u.phone || '',
     cnic: u.cnic || '',
     address: u.address || '',
@@ -53,17 +58,14 @@ export const detailsOf = (u: UserDetailsSource): UserDetails => {
 
 /** Trimmed, with spaces and dashes taken out of the phone and CNIC. */
 const tidy = (f: UserDetails): UserDetails => ({
-  firstName: f.firstName.trim(),
-  lastName: f.lastName.trim(),
-  verifiedName: f.verifiedName.trim(),
+  verifiedName: f.verifiedName.trim().replace(/\s+/g, ' '),
   phone: bareDigits(f.phone),
   cnic: bareDigits(f.cnic),
   address: f.address.trim(),
 });
 
 const problemWith = (f: UserDetails, had: UserDetails): string | null => {
-  if (!f.firstName) return 'Enter a first name.';
-  if (!f.lastName) return 'Enter a last name.';
+  if (f.verifiedName.length < 3) return 'Enter the name as printed on the CNIC.';
   // Only a new number has to be in the app's format; a few older accounts keep
   // an international one, and that mustn't block fixing anything else.
   if (f.phone !== bareDigits(had.phone) && !PHONE_RULE.test(f.phone)) return 'The phone number must start with 03 and be 11 digits.';
@@ -82,28 +84,27 @@ export const takenBy = async (uid: string, field: 'phone' | 'cnic', value: strin
 };
 
 /**
- * Checks the form and writes only what changed (plus `name` when either half
- * did). `publicProfiles` picks up the new name and phone by itself. Throws an
- * Error whose message can be shown as is. Returns the fields written, empty
+ * Checks the form and writes only what changed (a new name goes to `name`,
+ * `verifiedName`, `firstName` and `lastName` together). `publicProfiles`
+ * picks up the new name and phone by itself. Throws an Error whose message
+ * can be shown as is. Returns the fields written, empty
  * when nothing changed.
  */
 export const saveUserDetails = async (
   uid: string,
   current: UserDetailsSource,
   form: UserDetails,
-): Promise<Partial<UserDetails> & { name?: string }> => {
+): Promise<Partial<UserDetails> & { name?: string; firstName?: string; lastName?: string }> => {
   const had = detailsOf(current);
   const next = tidy(form);
   const problem = problemWith(next, had);
   if (problem) throw new Error(problem);
 
-  const changes: Partial<UserDetails> & { name?: string } = {};
+  const changes: Partial<UserDetails> & { name?: string; firstName?: string; lastName?: string } = {};
   for (const key of Object.keys(next) as (keyof UserDetails)[]) {
     if (next[key] !== had[key]) changes[key] = next[key];
   }
-  if (changes.firstName !== undefined || changes.lastName !== undefined) {
-    changes.name = `${next.firstName} ${next.lastName}`;
-  }
+  if (changes.verifiedName !== undefined) Object.assign(changes, nameFields(next.verifiedName));
   if (!Object.keys(changes).length) return changes;
 
   let duplicate: string | null = null;
