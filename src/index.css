@@ -6125,3 +6125,15 @@ a.dv-revoke-btn {
 .fz-band { border: none; background: none; padding: 0.45rem 1rem; border-radius: 7px; font-size: 0.86rem; font-weight: 600; color: var(--text-secondary); cursor: pointer; }
 .fz-band:hover { color: var(--text-primary); }
 .fz-band-active, .fz-band-active:hover { background: var(--brand); color: var(--ink); }
+.fz-share-fields { margin-bottom: 0.4rem; }
+.fz-share-note { margin: 0 0 0.6rem; }
+
+/* Rides: admin hold / resume / cancel (2026-12-02) */
+.ride-admin { border: 1px solid var(--border-color); border-radius: 12px; padding: 0.75rem 1rem; }
+.ride-admin-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.ride-admin-btn { display: inline-flex; align-items: center; gap: 0.35rem; padding: 0.5rem 0.85rem; border-radius: 8px; border: 1px solid var(--border-color); background: var(--surface-color); color: var(--text-primary); font-size: 0.85rem; font-weight: 600; cursor: pointer; }
+.ride-admin-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+.ride-admin-cancel { color: var(--accent-red); border-color: var(--accent-red); }
+.ride-admin-suspend { color: var(--accent-orange); border-color: var(--accent-orange); }
+.ride-admin-resume { color: var(--accent-green, #16a34a); border-color: var(--accent-green, #16a34a); }
+.ride-admin-error { margin: 0.5rem 0 0; font-size: 0.8rem; color: var(--accent-red); }

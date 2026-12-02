@@ -49,6 +49,8 @@ export interface DriverApplicationFields {
    * "" (or absent) for a whole application.
    */
   updateKind?: string;
+  /** With updateKind "vehicle": "details" (same vehicle, details corrected) or "new" (a different vehicle). */
+  vehicleChange?: string;
   vehicleImages?: string[];
   /** In the applicant's name when they own the vehicle, else in the owner's. */
   registrationImg?: string;
@@ -273,6 +275,10 @@ export const getUpdateKind = (a: DriverApplicationFields): UpdateKind | null => 
   const raw = (a.updateKind || '').toLowerCase().trim();
   return raw === 'license' || raw === 'vehicle' ? raw : null;
 };
+
+/** True when a vehicle update only corrected the details of the same vehicle. */
+export const isVehicleDetailsEdit = (a: DriverApplicationFields): boolean =>
+  getUpdateKind(a) === 'vehicle' && (a.vehicleChange || '') === 'details';
 
 export const UPDATE_KIND_LABEL: Record<UpdateKind, string> = {
   license: 'New licence',

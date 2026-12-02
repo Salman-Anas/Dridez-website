@@ -81,7 +81,8 @@ export const UserDetailsEditor: React.FC<{
             <div className="ue-readonly">{user.email || '—'}</div>
             <p className="nt-hint">
               The email is their sign-in address, so it can&apos;t be changed here.
-              Saving doesn&apos;t change their verification status.
+              Saving doesn&apos;t change their verification status. For a driver, the name, phone and
+              CNIC on their driver application are updated too; edit the vehicle on the Drivers page.
             </p>
           </section>
         </div>

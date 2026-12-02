@@ -10,7 +10,7 @@ import {
 import { db } from '../firebase';
 import { useAdminLabel } from '../utils/adminAuthContext';
 import {
-  BANDS, CITY_TYPES, DISTRICTS, NATIONAL_ZONE, PROVINCES, SEAT_SHARE, VEHICLE_TYPES,
+  BANDS, CITY_TYPES, DISTRICTS, NATIONAL_ZONE, PROVINCES, VEHICLE_TYPES, seatShareRows, seatSharesOf,
   cleanHours, cleanRule, copyRule, emptyHours, emptyRule, fareForRule, minutesOf, parseCommission, roundFare,
   type FareBand, type FareBandDoc, type FareHours, type FareRule, type FareZoneDoc,
 } from '../utils/fareZones';
@@ -37,6 +37,8 @@ interface Draft extends RuleSet {
   /** Percent as typed ("10"), '' for "follow national". */
   commission: string;
   ctcCommission: string;
+  /** National only: percent of the full car for 1, 2 and 3 shared seats, as typed. */
+  seatShare: Record<number, string>;
 }
 
 type Group = 'vehicles' | 'cityToCity';
@@ -61,8 +63,27 @@ function toDraft(d: FareZoneDoc | undefined): Draft {
     hours: cleanHours(d?.hours),
     commission: pct(d?.commission),
     ctcCommission: pct(d?.ctcCommission),
+    seatShare: sharePercents(seatSharesOf(d?.seatShare)),
   };
 }
+
+/** Fractions → percents as shown in the fields ("45"). */
+const sharePercents = (shares: Record<number, number>): Record<number, string> => ({
+  1: String(Math.round(shares[1] * 1000) / 10),
+  2: String(Math.round(shares[2] * 1000) / 10),
+  3: String(Math.round(shares[3] * 1000) / 10),
+});
+
+/** Percents as typed → the fractions stored, or null when one isn't a sensible percent. */
+const shareFractions = (pcts: Record<number, string>): Record<string, number> | null => {
+  const out: Record<string, number> = {};
+  for (const n of [1, 2, 3]) {
+    const v = Number(pcts[n]);
+    if (!pcts[n]?.trim() || !Number.isFinite(v) || v <= 0 || v > 100) return null;
+    out[String(n)] = Math.round(v * 10) / 1000;
+  }
+  return out;
+};
 
 /** The rules of one band of a draft. */
 const rulesOf = (d: Draft, band: FareBand): RuleSet => (band === 'day' ? d : d[band]);
@@ -97,6 +118,8 @@ function fromDraft(id: string, draft: Draft): Record<string, unknown> {
     night: { vehicles: pick(draft.night.vehicles), cityToCity: pick(draft.night.cityToCity) },
     peak: { vehicles: pick(draft.peak.vehicles), cityToCity: pick(draft.peak.cityToCity) },
     hours: draft.hours ? cleanHours(draft.hours) : null,
+    // What shared seats cost is one setting for the whole country.
+    ...(id === NATIONAL_ZONE ? { seatShare: shareFractions(draft.seatShare) } : {}),
     commission: fraction(draft.commission),
     ctcCommission: fraction(draft.ctcCommission),
   };
@@ -121,6 +144,12 @@ function problems(draft: Draft): string[] {
     const tag = b.key === 'day' ? '' : ` (${b.label.toLowerCase()})`;
     for (const v of VEHICLE_TYPES) check(v.label + tag, set.vehicles[v.key]);
     for (const c of CITY_TYPES) check(`City to city · ${c.label}${tag}`, set.cityToCity[c.key]);
+  }
+  // Shared seats: each a percent of the full car, more seats never cheaper.
+  const shares = shareFractions(draft.seatShare);
+  if (!shares) out.push('Shared seats: enter a percentage between 0 and 100 for 1, 2 and 3 seats');
+  else if (!(shares['1'] <= shares['2'] && shares['2'] <= shares['3'])) {
+    out.push('Shared seats: 2 seats can\'t cost less than 1, nor 3 less than 2');
   }
   if (draft.hours) {
     const { nightFrom, nightTo, peaks } = draft.hours;
@@ -258,16 +287,40 @@ const RuleEditor: React.FC<{
 
 /* ─── Shared seats (worked out, not set) ───────────────────────────────────── */
 
-const SharingTable: React.FC<{ privateRule: FareRule | null; examples: number[] }> = ({ privateRule, examples }) => {
+const SharingTable: React.FC<{
+  privateRule: FareRule | null;
+  examples: number[];
+  /** Percent of the full car for 1–3 seats, as typed; editable on the national fares only. */
+  percents: Record<number, string>;
+  editable: boolean;
+  onChange: (n: number, pct: string) => void;
+}> = ({ privateRule, examples, percents, editable, onChange }) => {
   const rule = privateRule && cleanRule(privateRule);
+  const shares = seatSharesOf({ 1: Number(percents[1]), 2: Number(percents[2]), 3: Number(percents[3]) });
   return (
     <div className="fz-rule fz-rule-inherited fz-sharing">
       <div className="fz-rule-head">
         <div>
           <div className="fz-rule-title">Sharing</div>
-          <div className="fz-rule-hint">set automatically from the private car fare</div>
+          <div className="fz-rule-hint">
+            each number of seats costs a share of the private car fare
+            {editable ? '' : ' — the shares are set on National, for every district'}
+          </div>
         </div>
       </div>
+      <div className="fz-rule-fields fz-share-fields">
+        {[1, 2, 3].map(n => (
+          <NumField
+            key={n}
+            label={n === 1 ? '1 seat' : `${n} seats`}
+            suffix="% of car"
+            value={Number(percents[n]) || 0}
+            disabled={!editable}
+            onChange={v => onChange(n, v ? String(v) : '')}
+          />
+        ))}
+      </div>
+      <p className="fz-rule-hint fz-share-note">4 seats or more: the whole car.</p>
       {rule ? (
         <table className="fz-share-table">
           <thead>
@@ -277,7 +330,7 @@ const SharingTable: React.FC<{ privateRule: FareRule | null; examples: number[] 
             </tr>
           </thead>
           <tbody>
-            {SEAT_SHARE.map(({ seats, share }) => (
+            {seatShareRows(shares).map(({ seats, share }) => (
               <tr key={seats}>
                 <td>{seats === 4 ? '4 (full car)' : seats} · {Math.round(share * 100)}%</td>
                 {examples.map(km => <td key={km}>{pkr(roundFare(fareForRule(rule, km) * share))}</td>)}
@@ -555,7 +608,8 @@ export const Fares: React.FC = () => {
       from.commission ||= national.commission;
       from.ctcCommission ||= national.ctcCommission;
     }
-    edit(() => from);
+    // The seat shares are one national setting, not part of a zone's prices.
+    edit(d => ({ ...from, seatShare: d.seatShare }));
     setCopyFrom('');
     showToast('success', `Copied ${zoneName(source)}'s prices — check them and Save`);
   };
@@ -765,8 +819,9 @@ export const Fares: React.FC = () => {
               <p className="fz-section-note">
                 Base fare up to the base-fare distance, then the per-km rate. Add a rate change for each distance where
                 the per-km rate changes — e.g. PKR 35/km after the base, PKR 30/km from 150 km, PKR 25/km from 250 km.
-                Only the full car is priced here: shared seats are a share of it — 1 seat 45%, 2 seats 70%, 3 seats 90%,
-                4 seats the full car — for passengers' shared requests and for seats on trips drivers post.
+                Cars: only the full car is priced; shared seats are a share of it, set under Sharing (on National) — for
+                passengers' shared requests and for seats on trips drivers post. Bike and bike delivery are taken by bike
+                drivers only.
               </p>
               <div className="fz-rules">
                 {CITY_TYPES.map(c => (
@@ -784,6 +839,9 @@ export const Fares: React.FC = () => {
                 <SharingTable
                   privateRule={shownRules.cityToCity.private ?? follow('cityToCity', 'private').inherited}
                   examples={[100, 250, 400]}
+                  percents={isNational ? draft.seatShare : national.seatShare}
+                  editable={isNational}
+                  onChange={(n, pct) => edit(d => ({ ...d, seatShare: { ...d.seatShare, [n]: pct } }))}
                 />
               </div>
 

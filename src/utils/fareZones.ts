@@ -7,8 +7,10 @@
  *                             (district ids are OCHA P-codes, "PK608" …)
  *
  * Each document: { name, province, vehicles: { bike: Rule, … },
- * cityToCity: { private: Rule, delivery: Rule },
- * commission, ctcCommission, updatedAt, updatedBy }.
+ * cityToCity: { private: Rule, delivery: Rule, bike: Rule, bike_delivery: Rule },
+ * commission, ctcCommission, updatedAt, updatedBy }. The national document
+ * also holds `seatShare` { 1, 2, 3 }: what shared seats cost, as a fraction
+ * of the full-car fare (since 2026-12-01; defaults below until it is set).
  *
  * A Rule is { base, thresholdKm, perKm, steps: [{ fromKm, perKm }] }: the
  * base fare up to thresholdKm, perKm after it, and each step changes the
@@ -65,6 +67,8 @@ export interface FareZoneDoc {
   night?: FareBandDoc;
   peak?: FareBandDoc;
   hours?: FareHours | null;
+  /** National only: fractions of the full-car fare for 1, 2 and 3 seats. */
+  seatShare?: Record<string, number> | null;
   commission?: number | null;
   ctcCommission?: number | null;
 }
@@ -83,19 +87,40 @@ export const VEHICLE_TYPES: { key: string; label: string }[] = [
 /** City-to-city types with a price of their own. Sharing follows from the private (full-car) fare. */
 export const CITY_TYPES: { key: string; label: string; hint: string }[] = [
   { key: 'private', label: 'Private car', hint: 'full car — shared seats are worked out from this' },
-  { key: 'delivery', label: 'Delivery', hint: 'whole vehicle' },
+  { key: 'delivery', label: 'Delivery', hint: 'whole car' },
+  // Since 2026-12-01: taken by bike drivers only.
+  { key: 'bike', label: 'Bike', hint: 'one passenger, by motorbike' },
+  { key: 'bike_delivery', label: 'Bike delivery', hint: 'small package, by bike' },
 ];
 
 /**
- * Shared seats cost a share of the full-car fare — the app's SEAT_SHARE in
- * constants/cityRides.ts; keep the two in step. Four seats or more is the
- * whole car. Used for passengers' shared requests and for seats on trips
- * drivers post.
+ * Shared seats cost a share of the full-car fare. The admin sets the shares
+ * for 1, 2 and 3 seats on the national fares (`seatShare`); four seats or
+ * more is always the whole car. These are the defaults until it's set — the
+ * app's SEAT_SHARE in constants/cityRides.ts; keep the two in step. Used for
+ * passengers' shared requests and for seats on trips drivers post (a posted
+ * trip keeps the shares in force when it was posted).
  */
-export const SEAT_SHARE: { seats: number; share: number }[] = [
-  { seats: 1, share: 0.45 },
-  { seats: 2, share: 0.7 },
-  { seats: 3, share: 0.9 },
+export const SEAT_SHARE_DEFAULT: Record<number, number> = { 1: 0.45, 2: 0.7, 3: 0.9 };
+
+/** The shares in force: what the national doc sets, else the defaults (as the app reads it). */
+export function seatSharesOf(raw: unknown): Record<number, number> {
+  const out = { ...SEAT_SHARE_DEFAULT };
+  if (!raw || typeof raw !== 'object') return out;
+  const o = raw as Record<string, unknown>;
+  for (const n of [1, 2, 3]) {
+    let v = Number(o[String(n)]);
+    if (Number.isFinite(v) && v > 1 && v <= 100) v = v / 100;
+    if (Number.isFinite(v) && v > 0 && v <= 1) out[n] = v;
+  }
+  return out;
+}
+
+/** The table shown on the page: 1–3 seats from the shares, 4 the whole car. */
+export const seatShareRows = (shares: Record<number, number>): { seats: number; share: number }[] => [
+  { seats: 1, share: shares[1] },
+  { seats: 2, share: shares[2] },
+  { seats: 3, share: shares[3] },
   { seats: 4, share: 1 },
 ];
 

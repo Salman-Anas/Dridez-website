@@ -1,7 +1,9 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
-import { collection, getDocs, doc, getDoc } from 'firebase/firestore';
-import { ref, onValue, off } from 'firebase/database';
+import { collection, getDocs, doc, getDoc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { ref, onValue, off, update as rtdbUpdate } from 'firebase/database';
+import { useAdminLabel } from '../utils/adminAuthContext';
 import { db, rtdb } from '../firebase';
+import { getVehicleTitle, type DriverApplicationFields } from '../utils/driverSchema';
 import { RideChat } from '../components/RideChat';
 import {
   cabtypeLabel, cabtypeCategory, formatPKR, classifyRide, variantAppliesTo,
@@ -13,6 +15,7 @@ import {
   Car, Truck, Bike, MapPin, X, User, Phone, Shield,
   Package, Calendar, ChevronRight, Loader, Globe,
   Activity, Hash, Filter, Snowflake, MessageSquare, Users as UsersIcon, Armchair,
+  PauseCircle, PlayCircle, Ban,
 } from 'lucide-react';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -92,7 +95,7 @@ interface PassengerInfo {
   isVerified?: boolean;
 }
 
-interface DriverInfo {
+interface DriverInfo extends DriverApplicationFields {
   fullName?: string;
   phoneNumber?: string;
   carMake?: string;
@@ -217,15 +220,27 @@ const formatTime = (ride: Ride): string => {
 
 const normalizeStatus = (status?: string): string => (status || 'unknown').toLowerCase();
 
-/** A driver's trip counts as upcoming until an hour after it leaves (as in the app). */
-const TRIP_UPCOMING_GRACE_MS = 60 * 60 * 1000;
+/** A driver's trip counts as departed the moment its time passes (as in the app, since 2026-12-02). */
+const TRIP_UPCOMING_GRACE_MS = 0;
+
+/**
+ * A passenger's city-to-city request still waiting for a driver this long
+ * after it was posted has expired — CITY_REQUEST_TTL_MS in the app's
+ * constants/cityRequests.ts.
+ */
+const CITY_REQUEST_TTL_MS = 12 * 60 * 60 * 1000;
 
 /**
  * The status to show and filter by. A driver's trip only stores open / full /
- * cancelled, so once it has left it reads as "departed".
+ * suspended / cancelled, so once it has left it reads as "departed"; a
+ * passenger's request left pending past its 12 hours reads as "expired".
  */
 const rideStatus = (ride: Ride): string => {
   const s = normalizeStatus(ride.status);
+  if (ride.source === 'citytocity') {
+    const posted = toMs(ride.createdAt) || toMs(ride.time);
+    return s === 'pending' && posted && posted + CITY_REQUEST_TTL_MS < Date.now() ? 'expired' : s;
+  }
   if (ride.source !== 'drivertrip' || s === 'cancelled') return s;
   const departAt = toMs(ride.departAt);
   return departAt && departAt + TRIP_UPCOMING_GRACE_MS < Date.now() ? 'departed' : s;
@@ -235,9 +250,10 @@ const rideStatus = (ride: Ride): string => {
 // in-city trip, `accepted` and `ontrip` for city-to-city, `open` and `full` for
 // a driver's trip still taking bookings.
 const isActive = (s: string) => ['inprogress', 'ongoing', 'started', 'active', 'accepted', 'ontrip', 'open', 'full'].includes(s);
-const isPending = (s: string) => ['pending', 'searching', 'waiting'].includes(s);
+// "suspended": on hold by the team (admin actions) — still waiting on something.
+const isPending = (s: string) => ['pending', 'searching', 'waiting', 'suspended'].includes(s);
 const isCompleted = (s: string) => ['completed', 'finished', 'done', 'departed'].includes(s);
-const isCancelled = (s: string) => ['cancelled', 'canceled', 'rejected'].includes(s);
+const isCancelled = (s: string) => ['cancelled', 'canceled', 'rejected', 'expired'].includes(s);
 
 /**
  * The ride's cabtype key, or 'intercity' for a city-to-city request. Substring
@@ -329,7 +345,125 @@ const VariantChip: React.FC<{ variant: RideVariant | null }> = ({ variant }) => 
 
 // ─── Ride Detail Modal ────────────────────────────────────────────────────────
 
-const RideDetailModal: React.FC<{ ride: Ride; onClose: () => void }> = ({ ride, onClose }) => {
+/* ─── Admin actions: hold, resume, cancel (2026-12-02) ─────────────────────────
+ * The Admin-App has the same actions (src/lib/rideAdminActions.ts); keep the
+ * two in step.
+ *
+ *
+ * In-city rides (live, in the realtime database) can be cancelled. A
+ * passenger's city-to-city request or a driver's posted trip can also be put
+ * on hold ("suspended": hidden from drivers / not bookable) and resumed.
+ * Every change is stamped with the admin; the apps and Cloud Functions tell
+ * the passenger and the driver it was Dridez (schema.md §3.6, §3.10). */
+
+type AdminAction = 'cancel' | 'suspend' | 'resume';
+
+const ENDED = ['completed', 'cancelled', 'canceled', 'noshow', 'departed', 'expired'];
+
+/** What the team may do to this ride right now. */
+const adminActionsFor = (ride: Ride): AdminAction[] => {
+  const s = rideStatus(ride);
+  if (ride.source === 'firestore' || ENDED.includes(s)) return [];
+  if (ride.source === 'rtdb') return ['cancel'];
+  if (s === 'suspended') return ['resume', 'cancel'];
+  if (ride.source === 'citytocity') return s === 'pending' ? ['suspend', 'cancel'] : ['cancel'];
+  return ['suspend', 'cancel']; // a posted trip, open or full
+};
+
+const ACTION_COPY: Record<AdminAction, { label: string; confirm: (what: string) => string }> = {
+  cancel: {
+    label: 'Cancel ride',
+    confirm: what => `Cancel this ${what}? The passenger and driver are told Dridez cancelled it. This can't be undone.`,
+  },
+  suspend: {
+    label: 'Put on hold',
+    confirm: what => `Put this ${what} on hold? Drivers stop seeing it / passengers can't book it until you resume it.`,
+  },
+  resume: {
+    label: 'Resume',
+    confirm: what => `Resume this ${what}? It goes back to drivers / passengers straight away.`,
+  },
+};
+
+/** The fields of a live ride worth keeping on its Firestore history record. */
+const rideRecord = (ride: Ride): Record<string, unknown> => {
+  const { source: _s, bookings: _b, ...rest } = ride;
+  return rest;
+};
+
+async function runAdminAction(ride: Ride, action: AdminAction, by: string): Promise<Partial<Ride>> {
+  const now = Date.now();
+  if (ride.source === 'rtdb') {
+    const patch = { status: 'cancelled', cancelledBy: 'admin', cancelledAt: now, adminCancelledBy: by, feed: null };
+    await rtdbUpdate(ref(rtdb, 'rides/' + ride.id), patch);
+    // A ride a driver had taken keeps its record, as when a driver cancels.
+    if (ride.driver) {
+      await setDoc(doc(db, 'rides', ride.id), { ...rideRecord(ride), ...patch, feed: null }, { merge: true });
+    }
+    return { status: 'cancelled', cancelledBy: 'admin', cancelledAt: now };
+  }
+
+  const path = ride.source === 'drivertrip' ? 'driver_trips' : 'citytocity';
+  let patch: Record<string, unknown>;
+  if (action === 'cancel') {
+    patch = { status: 'cancelled', cancelledBy: 'admin', cancelledAt: now, adminCancelledBy: by };
+  } else if (action === 'suspend') {
+    patch = { status: 'suspended', suspendedAt: now, suspendedBy: by };
+  } else if (ride.source === 'drivertrip') {
+    patch = { status: (ride.seatsLeft ?? 1) > 0 ? 'open' : 'full', resumedAt: now, resumedBy: by };
+  } else {
+    // A resumed request gets a fresh 12 hours to find a driver.
+    patch = { status: 'pending', createdAt: now, time: serverTimestamp(), resumedAt: now, resumedBy: by };
+  }
+  await updateDoc(doc(db, path, ride.id), patch);
+  return { status: patch.status as string, ...(action === 'resume' && ride.source === 'citytocity' ? { createdAt: now } : {}) };
+}
+
+const AdminRideActions: React.FC<{ ride: Ride; onChanged: (patch: Partial<Ride>) => void }> = ({ ride, onChanged }) => {
+  const by = useAdminLabel();
+  const [busy, setBusy] = useState<AdminAction | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const actions = adminActionsFor(ride);
+  if (!actions.length) return null;
+  const what = ride.source === 'drivertrip' ? 'trip' : ride.source === 'citytocity' ? 'city to city request' : 'ride';
+
+  const act = async (action: AdminAction) => {
+    if (!window.confirm(ACTION_COPY[action].confirm(what))) return;
+    setBusy(action);
+    setError(null);
+    try {
+      onChanged(await runAdminAction(ride, action, by));
+    } catch (e) {
+      console.error(e);
+      setError('That didn\'t go through. Check your connection and try again.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <div className="modal-section ride-admin">
+      <h3 className="modal-section-title"><Shield size={15} /> Admin</h3>
+      <div className="ride-admin-actions">
+        {actions.map(a => (
+          <button
+            key={a}
+            className={`ride-admin-btn ride-admin-${a}`}
+            disabled={!!busy}
+            onClick={() => { void act(a); }}
+          >
+            {busy === a ? <Loader size={14} className="spin" />
+              : a === 'cancel' ? <Ban size={14} /> : a === 'suspend' ? <PauseCircle size={14} /> : <PlayCircle size={14} />}
+            {a === 'cancel' && ride.source === 'drivertrip' ? 'Cancel trip' : ACTION_COPY[a].label}
+          </button>
+        ))}
+      </div>
+      {error && <p className="ride-admin-error">{error}</p>}
+    </div>
+  );
+};
+
+const RideDetailModal: React.FC<{ ride: Ride; onClose: () => void; onChanged: (patch: Partial<Ride>) => void }> = ({ ride, onClose, onChanged }) => {
   const [passenger, setPassenger] = useState<PassengerInfo | null>(null);
   const [driver, setDriver] = useState<DriverInfo | null>(null);
   const [loadingPassenger, setLoadingPassenger] = useState(false);
@@ -372,6 +506,8 @@ const RideDetailModal: React.FC<{ ride: Ride; onClose: () => void }> = ({ ride, 
         </div>
 
         <div className="modal-body">
+          <AdminRideActions ride={ride} onChanged={onChanged} />
+
           {/* Route */}
           <div className="modal-section">
             <h3 className="modal-section-title"><Navigation size={16} /> Route</h3>
@@ -528,7 +664,7 @@ const RideDetailModal: React.FC<{ ride: Ride; onClose: () => void }> = ({ ride, 
                 <div className="modal-details-grid">
                   <div className="detail-item"><span className="di-label">Name</span><span className="di-value">{driver.fullName || '—'}</span></div>
                   <div className="detail-item"><span className="di-label"><Phone size={12} /> Phone</span><span className="di-value">{driver.phoneNumber || '—'}</span></div>
-                  <div className="detail-item"><span className="di-label">Vehicle</span><span className="di-value">{driver.carMake} {driver.carModel} ({driver.carYear})</span></div>
+                  <div className="detail-item"><span className="di-label">Vehicle</span><span className="di-value">{getVehicleTitle(driver) || '—'}</span></div>
                   <div className="detail-item"><span className="di-label">Plate</span><span className="di-value">{driver.carPlate || '—'}</span></div>
                   <div className="detail-item">
                     <span className="di-label"><Shield size={12} /> Verified</span>
@@ -1020,7 +1156,16 @@ export const Rides: React.FC = () => {
       )}
 
       {selectedRide && (
-        <RideDetailModal ride={selectedRide} onClose={() => setSelectedRide(null)} />
+        <RideDetailModal
+          ride={selectedRide}
+          onClose={() => setSelectedRide(null)}
+          onChanged={patch => {
+            // Reflect the change at once; the lists reload on their own.
+            const next = { ...selectedRide, ...patch };
+            setSelectedRide(next);
+            setRides(prev => prev.map(r => (r.source === next.source && r.id === next.id ? next : r)));
+          }}
+        />
       )}
     </div>
   );

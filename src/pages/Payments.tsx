@@ -2,6 +2,7 @@ import React, { useEffect, useState, useCallback } from 'react';
 import { collection, getDocs, query, orderBy, doc, getDoc } from 'firebase/firestore';
 import { ref, onValue, off } from 'firebase/database';
 import { db, rtdb } from '../firebase';
+import { getVehicleTitle, type DriverApplicationFields } from '../utils/driverSchema';
 import { cabtypeLabel, formatPKR } from '../utils/rideTaxonomy';
 import {
   CreditCard, CheckCircle, XCircle, Clock, Users, Car,
@@ -55,7 +56,7 @@ interface CustomerSpend {
   cancelledRides: number;
 }
 
-interface DriverDoc {
+interface DriverDoc extends DriverApplicationFields {
   fullName?: string;
   phoneNumber?: string;
   carMake?: string;
@@ -280,7 +281,7 @@ const PaymentDetailModal: React.FC<{ ride: RideDoc; onClose: () => void }> = ({ 
               <div className="modal-details-grid">
                 <div className="detail-item"><span className="di-label">Name</span><span className="di-value">{driverInfo.fullName || '—'}</span></div>
                 <div className="detail-item"><span className="di-label"><Phone size={12} /> Phone</span><span className="di-value">{driverInfo.phoneNumber || '—'}</span></div>
-                <div className="detail-item"><span className="di-label">Vehicle</span><span className="di-value">{driverInfo.carMake} {driverInfo.carModel}</span></div>
+                <div className="detail-item"><span className="di-label">Vehicle</span><span className="di-value">{getVehicleTitle(driverInfo) || '—'}</span></div>
                 <div className="detail-item"><span className="di-label">Plate</span><span className="di-value">{driverInfo.carPlate || '—'}</span></div>
               </div>
             ) : (

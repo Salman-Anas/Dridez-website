@@ -8,9 +8,13 @@
 // is the Firebase Auth sign-in address, and changing the stored copy would not
 // change the login. Saving never touches the verification status.
 //
+// A driver's application (`driverProfileRequests/{uid}`) keeps copies of the
+// name, phone and CNIC (`fullName`, `phoneNumber`, `cnicNum`); when one exists
+// it is updated in the same write, as the driver editor does.
+//
 // Shared with the Admin-App (src/lib/userDetailsSchema.ts); keep them equal.
 
-import { collection, doc, getDocs, limit, query, updateDoc, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, query, where, writeBatch } from 'firebase/firestore';
 import { db } from '../firebase';
 
 export interface UserDetails {
@@ -114,7 +118,17 @@ export const saveUserDetails = async (
     } else if (changes.cnic && await takenBy(uid, 'cnic', changes.cnic)) {
       duplicate = 'Another account already uses this CNIC.';
     } else {
-      await updateDoc(doc(db, 'users', uid), changes);
+      const batch = writeBatch(db);
+      batch.update(doc(db, 'users', uid), changes);
+      const appCopies: Record<string, string> = {};
+      if (changes.verifiedName !== undefined) appCopies.fullName = next.verifiedName;
+      if (changes.phone !== undefined) appCopies.phoneNumber = next.phone;
+      if (changes.cnic !== undefined) appCopies.cnicNum = next.cnic;
+      if (Object.keys(appCopies).length) {
+        const appRef = doc(db, 'driverProfileRequests', uid);
+        if ((await getDoc(appRef)).exists()) batch.update(appRef, appCopies);
+      }
+      await batch.commit();
     }
   } catch (e) {
     console.error(e);

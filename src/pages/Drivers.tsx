@@ -7,11 +7,11 @@ import {
 import { db } from '../firebase';
 import {
   getStatus, getVehicleType, getVehicle, getSeats,
-  getCompany, getModel, getVariant, getEngineCc, getVehicleTitle,
+  getCompany, getModel, getVariant, getYear, getEngineCc, getVehicleTitle,
   getLicenceImg, getLicenceBackImg, getRegistrationImg, getCnicImg, getVehicleImages,
   getDocumentCount, getUid,
   getOwnership, getOwnerName, getOwnerCnic, formatCnic,
-  getLicenceExpiry, licenceExpiryRelative, getUpdateKind,
+  getLicenceExpiry, licenceExpiryRelative, getUpdateKind, isVehicleDetailsEdit,
   STATUS_LABEL, VEHICLE_TYPE_LABEL, OWNERSHIP_LABEL, UPDATE_KIND_LABEL,
   type DriverApplicationFields, type AppStatus, type VehicleType,
   type LicenceExpiry, type UpdateKind,
@@ -558,11 +558,15 @@ const DriverDrawer: React.FC<{
             <div className="dv-update-callout">
               <RefreshCw size={15} />
               <div>
-                <strong>{updateKind === 'license' ? 'Licence update' : 'Vehicle change'} from an approved driver</strong>
+                <strong>
+                  {updateKind === 'license' ? 'Licence update' : isVehicleDetailsEdit(driver) ? 'Vehicle details edited' : 'Vehicle change'} from an approved driver
+                </strong>
                 <p>
                   {updateKind === 'license'
                     ? 'Only the driving licence (front, back and expiry date) was resubmitted. The vehicle is as previously approved.'
-                    : 'Only the vehicle (type, tier, details, photos, ownership and registration) was resubmitted. The licence is as previously approved.'}
+                    : isVehicleDetailsEdit(driver)
+                    ? 'Same vehicle: only its details (make, model, year, variant, engine, plate or seats) were changed. Photos, owner and registration are as previously approved — check they still match. The licence is unchanged.'
+                    : 'A different vehicle: type, tier, details, photos, ownership and registration were all resubmitted. The licence is as previously approved.'}
                   {' '}Driver mode is locked until you approve again.
                 </p>
               </div>
@@ -626,12 +630,10 @@ const DriverDrawer: React.FC<{
                       value={seats === null ? (vehicleType === 'bike' ? 'N/A (bike)' : undefined) : seats} />
               <Detail icon={<Car size={11} />} label="Company" value={getCompany(driver)} />
               <Detail icon={<Car size={11} />} label="Model" value={getModel(driver)} />
+              <Detail icon={<Calendar size={11} />} label="Model Year" value={getYear(driver)} />
               <Detail icon={<Car size={11} />} label="Variant" value={getVariant(driver)} />
               <Detail icon={<Gauge size={11} />} label="Engine (cc)" value={getEngineCc(driver)} />
               <Detail icon={<Hash size={11} />} label="Number Plate" value={driver.carPlate} mono />
-              {driver.carYear && (
-                <Detail icon={<Calendar size={11} />} label="Year" value={driver.carYear} />
-              )}
               <Detail icon={<Radio size={11} />} label="Ride Types Received" full
                       value={<ServedTypes served={served} />} />
             </div>
@@ -768,10 +770,19 @@ const DriverDrawer: React.FC<{
               <Detail icon={<Clock size={11} />} label="Submitted" value={driver.submittedAt ? fmtTime(driver.submittedAt) : undefined} />
               <Detail icon={<RefreshCw size={11} />} label="Submission" value={
                 updateKind === 'license' ? 'Licence update (already approved driver)'
-                : updateKind === 'vehicle' ? 'Vehicle change (already approved driver)'
+                : updateKind === 'vehicle' ? (isVehicleDetailsEdit(driver) ? 'Vehicle details edited (already approved driver)' : 'Vehicle change (already approved driver)')
                 : 'Full application'
               } />
               <Detail icon={<Shield size={11} />} label="Status" value={STATUS_LABEL[status]} />
+            </div>
+            <div className="drawer-actions">
+              <button
+                className="dv-revoke-btn"
+                disabled={working !== null || loadingAccount}
+                onClick={() => onEdit(account, changes => setAccount(a => (a ? { ...a, ...changes } : a)))}
+              >
+                <UserPen size={16} /> Edit details
+              </button>
             </div>
           </div>
 
@@ -948,13 +959,6 @@ const DriverDrawer: React.FC<{
                 <Link className="dv-revoke-btn" to={`/support-chat?uid=${encodeURIComponent(uid)}`}>
                   <MessagesSquare size={16} /> Message in support chat
                 </Link>
-                <button
-                  className="dv-revoke-btn"
-                  disabled={working !== null || loadingAccount}
-                  onClick={() => onEdit(account, changes => setAccount(a => (a ? { ...a, ...changes } : a)))}
-                >
-                  <UserPen size={16} /> Edit details
-                </button>
               </div>
               {status !== 'approved' && (
                 <p className="verify-hint" style={{ justifyContent: 'center' }}>
