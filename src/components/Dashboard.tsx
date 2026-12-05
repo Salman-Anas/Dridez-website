@@ -7,6 +7,8 @@ import { StatCard } from './StatCard';
 import { getPlatform, getVerification, type UserSchemaFields } from '../utils/userSchema';
 import { getStatus, type DriverApplicationFields } from '../utils/driverSchema';
 import { formatPKR } from '../utils/rideTaxonomy';
+import { useAdminAuth, useCan } from '../utils/adminAuthContext';
+import { AREAS } from '../utils/employeeSchema';
 import {
   Users, Smartphone, ShieldCheck, ShieldAlert,
   Car, Navigation, CheckCircle, XCircle,
@@ -96,6 +98,15 @@ const initialState: StatsState = {
 export const Dashboard: React.FC = () => {
   const [stats, setStats] = useState<StatsState>(initialState);
   const navigate = useNavigate();
+  const { status, employee } = useAdminAuth();
+  const can = useCan();
+  // An employee sees, and loads, only the sections of their own areas: the
+  // rules would refuse the rest.
+  const showUsers = can('users');
+  const showDrivers = can('drivers');
+  const showTrips = can('rides');
+  const showTickets = can('tickets');
+  const toPayments = can('payments') ? () => navigate('/payments') : undefined;
 
   useEffect(() => {
     let mounted = true;
@@ -237,19 +248,41 @@ export const Dashboard: React.FC = () => {
     };
 
     // Run all fetches concurrently
-    Promise.all([fetchUsers(), fetchDrivers(), fetchTrips(), fetchComplaints()]);
+    Promise.all([
+      showUsers && fetchUsers(),
+      showDrivers && fetchDrivers(),
+      showTrips && fetchTrips(),
+      showTickets && fetchComplaints(),
+    ]);
 
     return () => { mounted = false; };
-  }, []);
+  }, [showUsers, showDrivers, showTrips, showTickets]);
+
+  const nothingToShow = !showUsers && !showDrivers && !showTrips && !showTickets;
 
   return (
     <div className="dashboard-container">
       <div className="dashboard-header">
-        <h1>Admin Dashboard</h1>
+        <h1>{status === 'admin' ? 'Admin Dashboard' : `Welcome${employee?.name ? `, ${employee.name}` : ''}`}</h1>
         <p>Live statistics aggregated from Realtime Database &amp; Firestore</p>
       </div>
 
+      {nothingToShow && (
+        <div className="stat-section">
+          <h2 className="section-title">Your pages</h2>
+          <div className="dash-areas">
+            {AREAS.filter(a => can(a.key)).map(a => (
+              <button key={a.key} className="dash-area" onClick={() => navigate(a.page)}>
+                <strong>{a.label} <span className="section-nav-arrow">→</span></strong>
+                <span>{a.hint}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* ── Users ─────────────────────────────────────────────────────── */}
+      {showUsers && (
       <div className="stat-section">
         <h2 className="section-title section-title-link" onClick={() => navigate('/users')}><Users size={20} /> Users Overview <span className="section-nav-arrow">→</span></h2>
         <div className="stats-grid">
@@ -261,8 +294,10 @@ export const Dashboard: React.FC = () => {
           <StatCard title="Awaiting Review"  value={stats.users.pending}    icon={<Clock />}       color="var(--accent-cyan)"   onClick={() => navigate('/users?status=pending')} />
         </div>
       </div>
+      )}
 
       {/* ── Drivers ───────────────────────────────────────────────────── */}
+      {showDrivers && (
       <div className="stat-section">
         <h2 className="section-title section-title-link" onClick={() => navigate('/drivers')}><Car size={20} /> Drivers Overview <span className="section-nav-arrow">→</span></h2>
         <div className="stats-grid">
@@ -271,8 +306,10 @@ export const Dashboard: React.FC = () => {
           <StatCard title="Unverified Drivers"  value={stats.drivers.unverified} icon={<ShieldAlert />}color="var(--accent-orange)" onClick={() => navigate('/drivers')} />
         </div>
       </div>
+      )}
 
       {/* ── Trips ─────────────────────────────────────────────────────── */}
+      {showTrips && (
       <div className="stat-section">
         <h2 className="section-title section-title-link" onClick={() => navigate('/rides')}><Navigation size={20} /> Trips Overview <span className="section-nav-arrow">→</span></h2>
         <div className="stats-grid">
@@ -288,13 +325,14 @@ export const Dashboard: React.FC = () => {
             value={stats.trips.revenue !== null ? formatPKR(stats.trips.revenue) : null}
             icon={<DollarSign />}
             color="var(--accent-green)"
-            onClick={() => navigate('/payments')}
+            onClick={toPayments}
           />
         </div>
       </div>
+      )}
 
       {/* ── Revenue breakdown (quick ratio) ───────────────────────────── */}
-      {stats.trips.completed !== null && stats.trips.total !== null && stats.trips.total > 0 && (
+      {showTrips && stats.trips.completed !== null && stats.trips.total !== null && stats.trips.total > 0 && (
         <div className="stat-section">
           <h2 className="section-title section-title-link" onClick={() => navigate('/rides')}><TrendingUp size={20} /> Ride Performance <span className="section-nav-arrow">→</span></h2>
           <div className="stats-grid">
@@ -319,21 +357,23 @@ export const Dashboard: React.FC = () => {
                 : null}
               icon={<DollarSign />}
               color="var(--accent-purple)"
-              onClick={() => navigate('/payments')}
+              onClick={toPayments}
             />
           </div>
         </div>
       )}
 
       {/* ── Complaints ────────────────────────────────────────────────── */}
+      {showTickets && (
       <div className="stat-section">
-        <h2 className="section-title section-title-link" onClick={() => navigate('/tasks')}><MessageSquare size={20} /> Support &amp; Feedback <span className="section-nav-arrow">→</span></h2>
+        <h2 className="section-title section-title-link" onClick={() => navigate('/tickets')}><MessageSquare size={20} /> Support &amp; Feedback <span className="section-nav-arrow">→</span></h2>
         <div className="stats-grid">
-          <StatCard title="Total Tickets"  value={stats.complaints.total}  icon={<AlertCircle />}  color="var(--accent-red)"    onClick={() => navigate('/tasks')} />
-          <StatCard title="Open Tickets"   value={stats.complaints.open}   icon={<AlertCircle />}  color="var(--accent-orange)" onClick={() => navigate('/tasks')} />
-          <StatCard title="Closed Tickets" value={stats.complaints.closed} icon={<CheckCircle />}  color="var(--accent-green)" onClick={() => navigate('/tasks')} />
+          <StatCard title="Total Tickets"  value={stats.complaints.total}  icon={<AlertCircle />}  color="var(--accent-red)"    onClick={() => navigate('/tickets')} />
+          <StatCard title="Open Tickets"   value={stats.complaints.open}   icon={<AlertCircle />}  color="var(--accent-orange)" onClick={() => navigate('/tickets')} />
+          <StatCard title="Closed Tickets" value={stats.complaints.closed} icon={<CheckCircle />}  color="var(--accent-green)" onClick={() => navigate('/tickets')} />
         </div>
       </div>
+      )}
 
     </div>
   );

@@ -24,7 +24,7 @@ import {
   VEHICLE_FILTERS, matchesVehicleFilter, getServedCabtypes, vehicleTierLabel,
   cabtypeLabel, isBookableCabtype, formatPKR,
 } from '../utils/rideTaxonomy';
-import { useAdminLabel } from '../utils/adminAuthContext';
+import { useAdminLabel, useCan } from '../utils/adminAuthContext';
 import { NotifyComposer, type ContactKind } from '../components/NotifyComposer';
 import { DriverDetailsEditor } from '../components/DriverDetailsEditor';
 import type { DriverDetailsChanges } from '../utils/driverDetailsSchema';
@@ -364,6 +364,7 @@ const DriverDrawer: React.FC<{
   /** Opens the editor; `applyToAccount` updates the account this drawer loaded. */
   onEdit: (account: UserAccount | null, applyToAccount: (changes: DriverDetailsChanges['account']) => void) => void;
 }> = ({ driver, presence, liveRide, onClose, onDecide, onNotify, onEdit }) => {
+  const canMessage = useCan()('chats');
   const [rides, setRides] = useState<RideRecord[]>([]);
   const [ratings, setRatings] = useState<RatingRecord[]>([]);
   const [account, setAccount] = useState<UserAccount | null>(null);
@@ -956,9 +957,11 @@ const DriverDrawer: React.FC<{
                 <button className="dv-revoke-btn" onClick={() => onNotify(uid)} disabled={working !== null}>
                   <Bell size={16} /> Notify this driver
                 </button>
-                <Link className="dv-revoke-btn" to={`/support-chat?uid=${encodeURIComponent(uid)}`}>
-                  <MessagesSquare size={16} /> Message in support chat
-                </Link>
+                {canMessage && (
+                  <Link className="dv-revoke-btn" to={`/support-chat?uid=${encodeURIComponent(uid)}`}>
+                    <MessagesSquare size={16} /> Message in support chat
+                  </Link>
+                )}
               </div>
               {status !== 'approved' && (
                 <p className="verify-hint" style={{ justifyContent: 'center' }}>
@@ -1067,6 +1070,7 @@ const SORT_LABEL: Record<SortKey, string> = {
 export const Drivers: React.FC = () => {
   // Recorded as `reviewedBy` so a decision can be traced to the admin who made it.
   const adminLabel = useAdminLabel();
+  const canMessage = useCan()('chats');
   const [drivers, setDrivers] = useState<Driver[]>([]);
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState<Driver | null>(null);
@@ -1217,9 +1221,11 @@ export const Drivers: React.FC = () => {
           <p>Check each vehicle and its documents against the applicant's ID, then approve, reject, message or notify.</p>
         </div>
         <div className="page-head-actions">
-          <button className="page-head-btn secondary" onClick={() => setNotifyFor({ uids: [], kind: 'message' })} disabled={loading}>
-            <MessagesSquare size={15} /> Message drivers
-          </button>
+          {canMessage && (
+            <button className="page-head-btn secondary" onClick={() => setNotifyFor({ uids: [], kind: 'message' })} disabled={loading}>
+              <MessagesSquare size={15} /> Message drivers
+            </button>
+          )}
           <button className="page-head-btn" onClick={() => setNotifyFor({ uids: [], kind: 'notification' })} disabled={loading}>
             <Bell size={15} /> Notify drivers
           </button>

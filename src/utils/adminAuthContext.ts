@@ -1,5 +1,6 @@
-import { createContext, useContext, useMemo } from 'react';
+import { createContext, useCallback, useContext, useMemo } from 'react';
 import { INITIAL_AUTH_STATE, type AdminAuthState } from './auth';
+import type { Area } from './employeeSchema';
 
 /**
  * One Firebase Auth subscription for the whole portal, provided by
@@ -10,6 +11,19 @@ import { INITIAL_AUTH_STATE, type AdminAuthState } from './auth';
 export const AdminAuthContext = createContext<AdminAuthState>(INITIAL_AUTH_STATE);
 
 export const useAdminAuth = (): AdminAuthState => useContext(AdminAuthContext);
+
+/** Signed in with the admin claim, rather than as an employee. */
+export const useIsAdmin = (): boolean => useAdminAuth().status === 'admin';
+
+/**
+ * `can('drivers')`: may the person signed in work in this area? Always for an
+ * admin. Only decides what the portal shows — the security rules make the
+ * same check on every read and write.
+ */
+export const useCan = (): ((area: Area) => boolean) => {
+  const { status, areas } = useAdminAuth();
+  return useCallback((area: Area) => status === 'admin' || areas.includes(area), [status, areas]);
+};
 
 /**
  * The label to store on records this admin touches — `verifiedBy` on a user,

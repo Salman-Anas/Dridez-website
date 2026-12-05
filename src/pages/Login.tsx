@@ -16,9 +16,9 @@ export const Login: React.FC = () => {
   const [error, setError] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  // Firebase persists the session itself, so an already-signed-in admin who
-  // lands here goes straight through.
-  if (status === 'admin') {
+  // Firebase persists the session itself, so an already-signed-in admin or
+  // employee who lands here goes straight through.
+  if (status === 'admin' || status === 'employee') {
     return <Navigate to="/" replace />;
   }
 
@@ -27,7 +27,7 @@ export const Login: React.FC = () => {
     setError('');
 
     if (!email.trim() || !password) {
-      setError('Please enter both your admin email and password.');
+      setError('Please enter both your email and password.');
       return;
     }
 
@@ -129,10 +129,10 @@ export const Login: React.FC = () => {
           <div className="login-security-notice">
             <KeyRound size={18} style={{ flexShrink: 0, color: '#818cf8' }} />
             <span>
-              <strong>Firebase Auth:</strong> sign in with a Firebase account that carries the{' '}
-              <span className="mono">admin</span> claim. The database rules refuse every read and
-              write from any other account, so an ordinary passenger or driver login will not open the
-              portal.
+              <strong>Firebase Auth:</strong> sign in with an admin account (the{' '}
+              <span className="mono">admin</span> claim) or an employee account an admin created. The
+              database rules refuse every read and write from any other account, so an ordinary
+              passenger or driver login will not open the portal.
             </span>
           </div>
 

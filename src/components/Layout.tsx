@@ -7,7 +7,7 @@ import { logoutAdmin } from '../utils/auth';
 
 export const Layout: React.FC = () => {
   const location = useLocation();
-  const { status, user } = useAdminAuth();
+  const { status, user, employee } = useAdminAuth();
   // On a phone the sidebar is a drawer behind the top bar's menu button.
   const [navOpen, setNavOpen] = useState(false);
 
@@ -25,7 +25,7 @@ export const Layout: React.FC = () => {
     return (
       <div className="auth-gate">
         <Loader size={34} className="spin" />
-        <p>Checking your admin session…</p>
+        <p>Checking your session…</p>
       </div>
     );
   }
@@ -34,8 +34,27 @@ export const Layout: React.FC = () => {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  // A real account without the claim: the rules would refuse every read, so
-  // there is nothing useful to show. Say why rather than rendering empty pages.
+  // A real account that is neither an admin nor an active employee: the rules
+  // would refuse every read, so there is nothing useful to show. Say why
+  // rather than rendering empty pages. An employee switched off while the
+  // portal is open lands here straight away.
+  if (status === 'not-admin' && employee) {
+    return (
+      <div className="auth-gate">
+        <ShieldAlert size={38} style={{ color: 'var(--accent-red)' }} />
+        <h2>Your access is switched off</h2>
+        <p>
+          <strong>{user?.email ?? employee.email}</strong> is an employee account, but an admin has
+          {employee.active ? ' removed every area from it' : ' switched its access off'}. Ask an admin
+          to turn it back on from the Employees page.
+        </p>
+        <button className="auth-gate-btn" onClick={() => { void logoutAdmin(); }}>
+          Sign out
+        </button>
+      </div>
+    );
+  }
+
   if (status === 'not-admin') {
     return (
       <div className="auth-gate">
@@ -43,12 +62,12 @@ export const Layout: React.FC = () => {
         <h2>Not an admin account</h2>
         <p>
           {user?.email ? <strong>{user.email}</strong> : 'This account'} is signed in, but its
-          token does not carry the <span className="mono">admin</span> claim. Every read the
-          portal makes would be refused by the security rules.
+          token does not carry the <span className="mono">admin</span> claim and it is not an
+          employee. Every read the portal makes would be refused by the security rules.
         </p>
         <p className="auth-gate-hint">
-          Someone with console access can grant it with{' '}
-          <span className="mono">node functions/scripts/setAdmin.js {user?.email ?? '<email>'}</span>,
+          Admins add staff on the Employees page. Someone with console access can make it an admin
+          with <span className="mono">node functions/scripts/setAdmin.js {user?.email ?? '<email>'}</span>,
           then sign out and back in.
         </p>
         <button className="auth-gate-btn" onClick={() => { void logoutAdmin(); }}>

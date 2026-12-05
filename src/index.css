@@ -6137,3 +6137,226 @@ a.dv-revoke-btn {
 .ride-admin-suspend { color: var(--accent-orange); border-color: var(--accent-orange); }
 .ride-admin-resume { color: var(--accent-green, #16a34a); border-color: var(--accent-green, #16a34a); }
 .ride-admin-error { margin: 0.5rem 0 0; font-size: 0.8rem; color: var(--accent-red); }
+
+/* ── Employees (admin only) ──────────────────────────────────────────────── */
+
+.emp-filter-grid { grid-template-columns: repeat(3, 1fr); }
+@media (max-width: 700px) {
+  .emp-filter-grid { grid-template-columns: 1fr 1fr; }
+}
+
+.emp-chips { display: flex; flex-wrap: wrap; gap: 4px; max-width: 360px; }
+.emp-chip {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(31, 78, 216, 0.08);
+  color: var(--accent-blue);
+  font-size: 0.74rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.emp-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.emp-status.on  { background: rgba(5, 150, 105, 0.1); color: var(--accent-green); }
+.emp-status.off { background: rgba(217, 119, 6, 0.1); color: var(--accent-orange); }
+
+.emp-email { font-size: 0.78rem; }
+.emp-by { font-size: 0.74rem; margin-top: 2px; }
+
+.emp-panel { max-width: 620px; }
+
+.emp-hint { margin: 0; font-size: 0.8rem; color: var(--text-secondary); line-height: 1.45; }
+
+.emp-password-row { display: flex; gap: 8px; align-items: stretch; }
+.emp-password-row .form-input { flex: 1; min-width: 0; }
+
+.emp-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 10px;
+  border: 1.5px solid var(--border-color);
+  border-radius: 10px;
+  background: #fff;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.emp-icon-btn:hover { color: var(--text-primary); }
+.emp-icon-btn.bare { border: 0; background: none; padding: 0; }
+
+.emp-generate, .emp-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.emp-readonly {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 0.55rem 0.6rem 0.55rem 0.9rem;
+  border: 1.5px solid var(--border-color);
+  border-radius: 10px;
+  background: rgba(248, 250, 252, 0.8);
+  font-size: 0.9rem;
+  overflow-wrap: anywhere;
+}
+
+.emp-areas-group { border: 0; padding: 0; margin: 0; min-width: 0; }
+.emp-legend {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  width: 100%;
+  padding: 0;
+  margin-bottom: 0.5rem;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.emp-legend-actions { display: flex; gap: 12px; }
+.emp-legend-actions button {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--accent-blue);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.emp-areas { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+@media (max-width: 560px) {
+  .emp-areas { grid-template-columns: 1fr; }
+}
+
+.emp-area {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1.5px solid var(--border-color);
+  border-radius: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+.emp-area:hover { border-color: #c4cfe0; }
+.emp-area.checked { border-color: var(--accent-blue); background: rgba(31, 78, 216, 0.05); }
+.emp-area input { margin-top: 3px; accent-color: var(--accent-blue); flex-shrink: 0; }
+.emp-area-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.emp-area-text strong { font-size: 0.88rem; color: var(--text-primary); }
+.emp-area-text span { font-size: 0.76rem; color: var(--text-secondary); line-height: 1.4; }
+
+.emp-switch { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+.emp-switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.emp-switch-track {
+  position: relative;
+  flex-shrink: 0;
+  width: 40px;
+  height: 22px;
+  margin-top: 2px;
+  border-radius: 999px;
+  background: #cbd5e1;
+  transition: background 0.15s;
+}
+.emp-switch-thumb {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25);
+  transition: transform 0.15s;
+}
+.emp-switch.on .emp-switch-track { background: var(--accent-green); }
+.emp-switch.on .emp-switch-thumb { transform: translateX(18px); }
+.emp-switch input:focus-visible + .emp-switch-track { outline: 2px solid var(--accent-blue); outline-offset: 2px; }
+.emp-switch-text { display: flex; flex-direction: column; gap: 2px; }
+.emp-switch-text strong { font-size: 0.9rem; color: var(--text-primary); }
+.emp-switch-text span { font-size: 0.8rem; color: var(--text-secondary); line-height: 1.45; }
+
+.emp-delete {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 14px;
+  border: 1px solid rgba(220, 38, 38, 0.25);
+  border-radius: 12px;
+  background: rgba(220, 38, 38, 0.04);
+}
+.emp-delete p { flex: 1 1 260px; margin: 0; font-size: 0.8rem; color: var(--text-secondary); line-height: 1.45; }
+.emp-delete p strong { color: var(--accent-red); }
+.emp-delete-actions { display: flex; gap: 8px; margin-left: auto; }
+.emp-delete-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0.55rem 1rem;
+  border: 1px solid var(--accent-red);
+  border-radius: 10px;
+  background: var(--accent-red);
+  color: #fff;
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.emp-delete-btn.ghost { background: transparent; color: var(--accent-red); }
+.emp-delete-btn:hover:not(:disabled) { filter: brightness(0.95); }
+.emp-delete-btn.ghost:hover:not(:disabled) { background: rgba(220, 38, 38, 0.08); }
+.emp-delete-btn:disabled { opacity: 0.55; cursor: not-allowed; }
+
+.emp-error { margin: 0; }
+.emp-error p { margin: 0; }
+
+/* A page outside an employee's areas (components/RequireArea). */
+.no-access {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.75rem;
+  max-width: 440px;
+  margin: 12vh auto 0;
+  padding: 0 16px;
+  text-align: center;
+  color: var(--text-secondary);
+}
+.no-access h2 { margin: 0; color: var(--text-primary); font-size: 1.25rem; }
+.no-access p { margin: 0 0 0.5rem; line-height: 1.5; }
+.no-access .btn-secondary { text-decoration: none; }
+
+/* Dashboard for an employee whose areas have no statistics. */
+.dash-areas { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.dash-area {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 1rem 1.1rem;
+  border: 1px solid var(--border-color);
+  border-radius: 14px;
+  background: #fff;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.dash-area:hover { border-color: #cfd8e6; box-shadow: 0 4px 14px rgba(11, 21, 48, 0.08); }
+.dash-area strong { color: var(--text-primary); font-size: 0.95rem; }
+.dash-area span { color: var(--text-secondary); font-size: 0.82rem; line-height: 1.45; }

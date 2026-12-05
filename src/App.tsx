@@ -15,6 +15,8 @@ import { PrivacyPolicy } from './pages/PrivacyPolicy';
 import { Login } from './pages/Login';
 import { Tasks } from './pages/Tasks';
 import { Fares } from './pages/Fares';
+import { Employees } from './pages/Employees';
+import { RequireArea } from './components/RequireArea';
 
 function App() {
   return (
@@ -27,15 +29,16 @@ function App() {
           <Route path="/recoverdata" element={<RecoverData />} />
           <Route path="/" element={<Layout />}>
             <Route index element={<Dashboard />} />
-            <Route path="rides" element={<Rides />} />
-            <Route path="drivers" element={<Drivers />} />
-            <Route path="users" element={<Users />} />
-            <Route path="payments" element={<Payments />} />
-            <Route path="driver-accounts" element={<DriverAccounts />} />
-            <Route path="tickets" element={<Tickets />} />
-            <Route path="support-chat" element={<SupportChat />} />
-            <Route path="tasks" element={<Tasks />} />
-            <Route path="fares" element={<Fares />} />
+            <Route path="rides" element={<RequireArea area="rides"><Rides /></RequireArea>} />
+            <Route path="drivers" element={<RequireArea area="drivers"><Drivers /></RequireArea>} />
+            <Route path="users" element={<RequireArea area="users"><Users /></RequireArea>} />
+            <Route path="payments" element={<RequireArea area="payments"><Payments /></RequireArea>} />
+            <Route path="driver-accounts" element={<RequireArea area="payments"><DriverAccounts /></RequireArea>} />
+            <Route path="tickets" element={<RequireArea area="tickets"><Tickets /></RequireArea>} />
+            <Route path="support-chat" element={<RequireArea area="chats"><SupportChat /></RequireArea>} />
+            <Route path="tasks" element={<RequireArea adminOnly><Tasks /></RequireArea>} />
+            <Route path="fares" element={<RequireArea area="fares"><Fares /></RequireArea>} />
+            <Route path="employees" element={<RequireArea adminOnly><Employees /></RequireArea>} />
           </Route>
         </Routes>
       </BrowserRouter>

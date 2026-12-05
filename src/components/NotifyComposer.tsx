@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { useAdminAuth, useAdminLabel } from '../utils/adminAuthContext';
+import { useAdminAuth, useAdminLabel, useCan } from '../utils/adminAuthContext';
 import { sendBulkAdminMessage, MAX_MESSAGE } from '../utils/supportChatSchema';
 import { formatDateTime } from '../utils/firebaseValues';
 import {
@@ -50,7 +50,10 @@ export const NotifyComposer: React.FC<Props> = ({
 }) => {
   const adminLabel = useAdminLabel();
   const { user } = useAdminAuth();
-  const [kind, setKind] = useState<ContactKind>(initialKind);
+  // Chat messages go into Support Chat: employees without that area send
+  // push notifications only (the rules refuse their chat writes).
+  const canMessage = useCan()('chats');
+  const [kind, setKind] = useState<ContactKind>(canMessage ? initialKind : 'notification');
   const [message, setMessage] = useState('');
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [messageResult, setMessageResult] = useState<number | null>(null);
@@ -198,11 +201,13 @@ export const NotifyComposer: React.FC<Props> = ({
                 onClick={() => { setKind('notification'); setError(''); }} disabled={sending}>
                 <Bell size={14} /> Push notification
               </button>
-              <button type="button" role="radio" aria-checked={kind === 'message'}
-                className={`nt-kind ${kind === 'message' ? 'active' : ''}`}
-                onClick={() => { setKind('message'); setError(''); }} disabled={sending}>
-                <MessagesSquare size={14} /> Chat message
-              </button>
+              {canMessage && (
+                <button type="button" role="radio" aria-checked={kind === 'message'}
+                  className={`nt-kind ${kind === 'message' ? 'active' : ''}`}
+                  onClick={() => { setKind('message'); setError(''); }} disabled={sending}>
+                  <MessagesSquare size={14} /> Chat message
+                </button>
+              )}
             </div>
             <p className="nt-hint">
               {kind === 'message'

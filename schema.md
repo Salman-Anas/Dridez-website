@@ -561,3 +561,46 @@ that is refused. It must be replaced with real Firebase Auth:
 Admins bypass the per-user restrictions, so the portal can write anything —
 but it should still follow §3 exactly (field names, value spellings), because
 the app and Cloud Functions read them.
+
+### Employees (staff with limited access, since 2026-12-05)
+
+An admin creates employees on the portal's **Employees** page and picks the
+areas each one may open. There is no backend: the security rules enforce the
+areas themselves.
+
+- **`employees/{uid}`** (Firestore): `{ name, email, areas: string[], active:
+  bool, createdAt, createdBy, updatedAt, updatedBy }`. Areas are `users`,
+  `drivers`, `payments`, `fares`, `tickets`, `chats`, `rides`
+  (`src/utils/employeeSchema.ts`). Only admins list or write it; an employee
+  may read their own.
+- **`employees/{uid}`** (Realtime Database): `{ active, areas: { rides: true,
+  … } }`, a copy of the Firestore record. RTDB rules can't read Firestore. The
+  portal writes both copies on every save.
+- **Rules**: `can([...areas])` in `firestore.rules`, the `employees` check in
+  `database.rules.json`, and `isEmployeeFor` in `storage.rules`, with tests in
+  `rules-tests/` (all in the app repo). What each area reaches:
+
+| Area | Reads | Writes |
+|---|---|---|
+| users | users (list), loginHistory, rides/bookings (spending), broadcasts | users (not `driver`, `driverApplicationStatus`, `driverStatusUpdatedAt`), the name/phone/CNIC copies on driverProfileRequests, broadcasts to passengers |
+| drivers | driverProfileRequests, users, rides, RTDB `rides` and `drivers_online`, broadcasts | driverProfileRequests, users (driver decision and detail fields only), broadcasts to drivers |
+| payments | wallets + ledgers (incl. the `entries` collection group), users, driverProfileRequests, rides, bookings, RTDB `rides` | nothing |
+| fares | fareZones | fareZones |
+| tickets | tickets, users (one at a time) | tickets |
+| chats | supportChats + messages, users | supportChats + messages |
+| rides | rides, bookings, users, driverProfileRequests, RTDB `rides` and trip chat | rides, citytocity, driver_trips, RTDB `rides` |
+
+  The Payments area also covers the Driver Accounts page. Tasks and the
+  Employees page stay admin-only. Wallet writes stay admin-only.
+- **Switching off** sets `active: false` and keeps the record, so the employee
+  can be turned back on. **Deleting** removes both copies of the record. Either
+  way every rule refuses them, and an open portal locks within a second. The
+  Firebase Auth login can't be deleted from the browser. After a delete it
+  stays with no access until someone deletes it in the Firebase console
+  (Authentication), which is also the only way to reuse that email. A
+  forgotten password gets Firebase's reset email from the Employees page.
+- **Audit**: employees' writes carry their email in the same `verifiedBy` /
+  `reviewedBy` / `commentBy` / `createdBy` fields admins use.
+- **Deploying**: from the app repo, `firebase deploy --only
+  firestore:rules,database,storage`. The first Storage deploy asks to grant
+  the cross-service (Storage → Firestore) permission. Accept it.

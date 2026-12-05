@@ -2,22 +2,25 @@ import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Users, Car, CreditCard, Navigation,
-  LogOut, CheckSquare, LifeBuoy, Wallet, X, MessagesSquare, MapPinned,
+  LogOut, CheckSquare, LifeBuoy, Wallet, X, MessagesSquare, MapPinned, UserCog,
 } from 'lucide-react';
 import { logoutAdmin } from '../utils/auth';
-import { useAdminAuth } from '../utils/adminAuthContext';
+import { useAdminAuth, useCan } from '../utils/adminAuthContext';
+import type { Area } from '../utils/employeeSchema';
 
-const LINKS = [
+/** `area`: shown to employees who have it. `adminOnly`: never shown to employees. */
+const LINKS: { to: string; label: string; Icon: typeof Users; end?: boolean; area?: Area; adminOnly?: boolean }[] = [
   { to: '/', label: 'Dashboard', Icon: LayoutDashboard, end: true },
-  { to: '/rides', label: 'Rides', Icon: Navigation },
-  { to: '/drivers', label: 'Drivers', Icon: Car },
-  { to: '/users', label: 'Users', Icon: Users },
-  { to: '/payments', label: 'Payments', Icon: CreditCard },
-  { to: '/fares', label: 'District Fares', Icon: MapPinned },
-  { to: '/driver-accounts', label: 'Driver Accounts', Icon: Wallet },
-  { to: '/support-chat', label: 'Support Chat', Icon: MessagesSquare },
-  { to: '/tickets', label: 'Support Tickets', Icon: LifeBuoy },
-  { to: '/tasks', label: 'Tasks', Icon: CheckSquare },
+  { to: '/rides', label: 'Rides', Icon: Navigation, area: 'rides' },
+  { to: '/drivers', label: 'Drivers', Icon: Car, area: 'drivers' },
+  { to: '/users', label: 'Users', Icon: Users, area: 'users' },
+  { to: '/payments', label: 'Payments', Icon: CreditCard, area: 'payments' },
+  { to: '/fares', label: 'District Fares', Icon: MapPinned, area: 'fares' },
+  { to: '/driver-accounts', label: 'Driver Accounts', Icon: Wallet, area: 'payments' },
+  { to: '/support-chat', label: 'Support Chat', Icon: MessagesSquare, area: 'chats' },
+  { to: '/tickets', label: 'Support Tickets', Icon: LifeBuoy, area: 'tickets' },
+  { to: '/tasks', label: 'Tasks', Icon: CheckSquare, adminOnly: true },
+  { to: '/employees', label: 'Employees', Icon: UserCog, adminOnly: true },
 ];
 
 interface Props {
@@ -28,7 +31,10 @@ interface Props {
 
 export const Sidebar: React.FC<Props> = ({ open, onClose }) => {
   const navigate = useNavigate();
-  const { adminEmail } = useAdminAuth();
+  const { adminEmail, status, employee } = useAdminAuth();
+  const can = useCan();
+  const isAdmin = status === 'admin';
+  const links = LINKS.filter(l => (l.adminOnly ? isAdmin : !l.area || can(l.area)));
 
   const handleLogout = async () => {
     await logoutAdmin();
@@ -43,7 +49,7 @@ export const Sidebar: React.FC<Props> = ({ open, onClose }) => {
         <img src="/dridez-icon.png" alt="" width={32} height={32} />
         <div>
           <strong>Dridez</strong>
-          <span>Admin portal</span>
+          <span>{isAdmin ? 'Admin portal' : 'Staff portal'}</span>
         </div>
         <button className="sidebar-close" onClick={onClose} aria-label="Close menu">
           <X size={16} />
@@ -51,7 +57,7 @@ export const Sidebar: React.FC<Props> = ({ open, onClose }) => {
       </div>
 
       <nav onClick={e => { if ((e.target as HTMLElement).closest('a')) onClose(); }}>
-        {LINKS.map(({ to, label, Icon, end }) => (
+        {links.map(({ to, label, Icon, end }) => (
           <NavLink key={to} to={to} end={end} className={linkClass}>
             <Icon size={16} />
             {label}
@@ -62,8 +68,8 @@ export const Sidebar: React.FC<Props> = ({ open, onClose }) => {
 
         {adminEmail && (
           <div className="sidebar-admin" title={adminEmail}>
-            Signed in as
-            <span className="sidebar-admin-email">{adminEmail}</span>
+            Signed in as {isAdmin ? 'admin' : 'employee'}
+            <span className="sidebar-admin-email">{employee?.name || adminEmail}</span>
           </div>
         )}
 

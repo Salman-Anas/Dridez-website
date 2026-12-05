@@ -6,7 +6,7 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { formatPKR } from '../utils/rideTaxonomy';
-import { useAdminLabel } from '../utils/adminAuthContext';
+import { useAdminLabel, useCan } from '../utils/adminAuthContext';
 import { RiderSpending } from '../components/LedgerStatements';
 import { NotifyComposer, type ContactKind } from '../components/NotifyComposer';
 import { UserDetailsEditor } from '../components/UserDetailsEditor';
@@ -254,6 +254,7 @@ const UserHistoryDrawer: React.FC<{
   onNotify: (uid: string) => void;
   onEdit: () => void;
 }> = ({ user, onClose, onSetStatus, onSetSuspended, onNotify, onEdit }) => {
+  const canMessage = useCan()('chats');
   const [rides, setRides] = useState<RideRecord[]>([]);
   const [logins, setLogins] = useState<LoginRecord[]>([]);
   const [loading, setLoading] = useState(true);
@@ -612,9 +613,11 @@ const UserHistoryDrawer: React.FC<{
                 <button className="dv-revoke-btn" onClick={() => onNotify(uid)}>
                   <Bell size={16} /> Notify this user
                 </button>
-                <Link className="dv-revoke-btn" to={`/support-chat?uid=${encodeURIComponent(uid)}`}>
-                  <MessagesSquare size={16} /> Message in support chat
-                </Link>
+                {canMessage && (
+                  <Link className="dv-revoke-btn" to={`/support-chat?uid=${encodeURIComponent(uid)}`}>
+                    <MessagesSquare size={16} /> Message in support chat
+                  </Link>
+                )}
               </div>
             )}
           </div>
@@ -685,6 +688,7 @@ const matchesStatus = (u: UserProfile, f: StatusFilter) => {
 export const Users: React.FC = () => {
   // Recorded as `verifiedBy` so a decision can be traced to the admin who made it.
   const adminLabel = useAdminLabel();
+  const canMessage = useCan()('chats');
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedUser, setSelectedUser] = useState<UserProfile | null>(null);
@@ -784,9 +788,11 @@ export const Users: React.FC = () => {
           <p>Review profiles, ID details, logins and spending, then verify, message or notify people.</p>
         </div>
         <div className="page-head-actions">
-          <button className="page-head-btn secondary" onClick={() => setNotifyFor({ uids: [], kind: 'message' })} disabled={loading}>
-            <MessagesSquare size={15} /> Message users
-          </button>
+          {canMessage && (
+            <button className="page-head-btn secondary" onClick={() => setNotifyFor({ uids: [], kind: 'message' })} disabled={loading}>
+              <MessagesSquare size={15} /> Message users
+            </button>
+          )}
           <button className="page-head-btn" onClick={() => setNotifyFor({ uids: [], kind: 'notification' })} disabled={loading}>
             <Bell size={15} /> Notify users
           </button>
