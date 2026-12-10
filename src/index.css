@@ -6360,3 +6360,29 @@ a.dv-revoke-btn {
 .dash-area:hover { border-color: #cfd8e6; box-shadow: 0 4px 14px rgba(11, 21, 48, 0.08); }
 .dash-area strong { color: var(--text-primary); font-size: 0.95rem; }
 .dash-area span { color: var(--text-secondary); font-size: 0.82rem; line-height: 1.45; }
+
+/* ── Agents (admin only) ─────────────────────────────────────────────────── */
+
+.agent-people-panel { max-width: 860px; }
+.agent-people-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.agent-edit-btn { margin-left: auto; }
+.agent-tabs { display: flex; gap: 8px; border-bottom: 1px solid var(--border-color); }
+.agent-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0.5rem 0.9rem;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: none;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.agent-tabs button.on { color: var(--accent-blue); border-bottom-color: var(--accent-blue); }
+.agent-tabs strong { color: var(--text-primary); }
+.agent-people-table { max-height: 55vh; overflow: auto; }
+.agent-empty { padding: 1.5rem 0; text-align: center; }

@@ -2,7 +2,7 @@ import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Users, Car, CreditCard, Navigation,
-  LogOut, CheckSquare, LifeBuoy, Wallet, X, MessagesSquare, MapPinned, UserCog,
+  LogOut, CheckSquare, LifeBuoy, Wallet, X, MessagesSquare, MapPinned, UserCog, Handshake,
 } from 'lucide-react';
 import { logoutAdmin } from '../utils/auth';
 import { useAdminAuth, useCan } from '../utils/adminAuthContext';
@@ -21,6 +21,7 @@ const LINKS: { to: string; label: string; Icon: typeof Users; end?: boolean; are
   { to: '/tickets', label: 'Support Tickets', Icon: LifeBuoy, area: 'tickets' },
   { to: '/tasks', label: 'Tasks', Icon: CheckSquare, adminOnly: true },
   { to: '/employees', label: 'Employees', Icon: UserCog, adminOnly: true },
+  { to: '/agents', label: 'Agents', Icon: Handshake, adminOnly: true },
 ];
 
 interface Props {

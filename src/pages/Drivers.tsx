@@ -59,6 +59,8 @@ interface UserAccount {
   phone?: string;
   email?: string;
   cnic?: string;
+  gender?: string;
+  city?: string;
   verificationStatus?: string;
   driver?: boolean;
   driverApplicationStatus?: string;
@@ -601,6 +603,9 @@ const DriverDrawer: React.FC<{
                   <Detail icon={<Phone size={11} />} label="Account Phone" value={account.phone} />
                   <Detail icon={<Mail size={11} />} label="Account Email" value={account.email || driver.email} />
                   <Detail icon={<CreditCard size={11} />} label="Account CNIC" value={account.cnic} mono />
+                  <Detail icon={<UserCheck size={11} />} label="Gender"
+                    value={account.gender === 'female' ? 'Female' : account.gender === 'male' ? 'Male' : undefined} />
+                  <Detail icon={<MapPin size={11} />} label="City" value={account.city} />
                   <Detail icon={<Shield size={11} />} label="Driver Mode" value={
                     <span className={account.driver ? 'text-green' : 'text-orange'}>
                       {account.driver ? 'Unlocked' : 'Locked'}

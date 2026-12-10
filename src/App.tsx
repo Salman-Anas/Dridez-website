@@ -16,6 +16,7 @@ import { Login } from './pages/Login';
 import { Tasks } from './pages/Tasks';
 import { Fares } from './pages/Fares';
 import { Employees } from './pages/Employees';
+import { Agents } from './pages/Agents';
 import { RequireArea } from './components/RequireArea';
 
 function App() {
@@ -39,6 +40,7 @@ function App() {
             <Route path="tasks" element={<RequireArea adminOnly><Tasks /></RequireArea>} />
             <Route path="fares" element={<RequireArea area="fares"><Fares /></RequireArea>} />
             <Route path="employees" element={<RequireArea adminOnly><Employees /></RequireArea>} />
+            <Route path="agents" element={<RequireArea adminOnly><Agents /></RequireArea>} />
           </Route>
         </Routes>
       </BrowserRouter>

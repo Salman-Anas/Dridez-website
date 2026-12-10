@@ -39,6 +39,10 @@ interface UserProfile {
   emailVerified?: boolean;
   cnic?: string;
   address?: string;
+  /** Asked at sign-up since app 2026-12-07 (dridez/constants/cityGender.ts). */
+  gender?: 'male' | 'female';
+  city?: string;
+  cityProvince?: string;
   accountType?: string;
   verificationStatus?: string;
   verificationSubmitted?: boolean;
@@ -235,6 +239,8 @@ const VerifyBadge: React.FC<{ state: Verification; small?: boolean }> = ({ state
 };
 
 /** One labelled field inside the details grid. */
+const genderLabel = (g?: string) => (g === 'female' ? 'Female' : g === 'male' ? 'Male' : undefined);
+
 const Detail: React.FC<{
   icon?: React.ReactNode; label: string; value?: React.ReactNode; mono?: boolean; full?: boolean;
 }> = ({ icon, label, value, mono, full }) => (
@@ -381,6 +387,9 @@ const UserHistoryDrawer: React.FC<{
               <Detail icon={<CreditCard size={11} />} label="CNIC" value={fmtCnic(user.cnic)} mono />
               <Detail icon={<Phone size={11} />} label="Phone" value={user.phone} />
               <Detail icon={<MapPin size={11} />} label="Address" value={user.address} full />
+              <Detail icon={<User size={11} />} label="Gender" value={genderLabel(user.gender)} />
+              <Detail icon={<MapPin size={11} />} label="City"
+                value={user.city ? user.city + (user.cityProvince ? ', ' + user.cityProvince : '') : undefined} />
               <Detail
                 icon={<Calendar size={11} />}
                 label="Details Submitted"
