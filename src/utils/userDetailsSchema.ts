@@ -4,9 +4,10 @@
 // phone, the CNIC and the address. An account has one name since 2026-11-26:
 // the name on its ID card, written to `name`, `verifiedName`, `firstName`
 // and `lastName` together (dridez/constants/nameOnId.ts). Validated with the
-// app's own sign-up rules (dridez/screens/RegisterScreen.tsx). The email stays put: it
-// is the Firebase Auth sign-in address, and changing the stored copy would not
-// change the login. Saving never touches the verification status.
+// app's own sign-up rules (dridez/screens/RegisterScreen.tsx). The email isn't
+// written here: it is the Firebase Auth sign-in address, so the portal changes
+// it through a Cloud Function (utils/userEmail.ts). Saving never touches the
+// verification status.
 //
 // A driver's application (`driverProfileRequests/{uid}`) keeps copies of the
 // name, phone and CNIC (`fullName`, `phoneNumber`, `cnicNum`); when one exists

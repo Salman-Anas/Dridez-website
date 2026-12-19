@@ -2,14 +2,19 @@
 // People who bring passengers and drivers to Dridez. An agent has one of two
 // kinds of patch:
 //
-//   district — a whole district (the District Fares list). Every account whose
-//              city is that district counts for them. No code.
+//   district — a whole district (the District Fares list) or one tehsil in it
+//              (data/tehsils.ts, since 2026-12-18). Every account whose city
+//              is in that area counts for them. No code.
 //   code     — a referral code. Only accounts that typed the code, at sign-up
 //              or on their first driver application, count for them.
 //
-// A code beats a district: someone who signed up in an agent's district with
-// another agent's code counts for the code agent only, so nobody is counted
-// twice.
+// A code beats an area, and a tehsil beats its district: someone who signed
+// up in an agent's district with another agent's code counts for the code
+// agent only, and someone in a tehsil that has its own agent counts for that
+// agent, not the district's. Nobody is counted twice.
+//
+// Codes starting with DRZ and a digit are passengers' own promo codes
+// (promoCodes/{CODE}, app repo constants/promo.ts), so agents can't have one.
 //
 // Data (contract shared with the app repo, dridez/constants/referral.ts):
 //   agents/{id}        the record below — admins only
@@ -18,14 +23,15 @@
 //   users/{uid}        referralCode, agentId, referredAt — set once by the app;
 //                      the rules accept only a live code with its agentId
 //
-// District agents are worked out here from users.cityId, so they include
-// people who signed up before the agent was added, and any app version.
+// Area agents are worked out here from users.cityId / cityDistrictId, so they
+// include people who signed up before the agent was added, and any app version.
 
 import {
   collection, deleteDoc, doc, getDocs, runTransaction, serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { DISTRICT_LIST } from '../data/districts';
+import { TEHSIL_LIST } from '../data/tehsils';
 import { toMs } from './firebaseValues';
 
 export type AgentKind = 'district' | 'code';
@@ -35,10 +41,15 @@ export interface Agent {
   name: string;
   phone: string;
   kind: AgentKind;
-  /** District agents: the P-code (users.cityId) and its name. */
+  /**
+   * District agents: the P-code of their district or tehsil (users.cityId),
+   * its name and province. `parentDistrictId` is the district a tehsil is
+   * in, and the district's own id for a district.
+   */
   districtId: string;
   district: string;
   province: string;
+  parentDistrictId: string;
   /** Code agents: the referral code, upper case. */
   code: string;
   /** Switched off: a code stops working at sign-up. Their people stay theirs. */
@@ -59,6 +70,7 @@ export const toAgent = (id: string, data: Record<string, unknown>): Agent => ({
   districtId: str(data.districtId),
   district: str(data.district),
   province: str(data.province),
+  parentDistrictId: str(data.parentDistrictId) || str(data.districtId),
   code: str(data.code),
   active: data.active !== false,
   createdAt: data.createdAt,
@@ -84,10 +96,47 @@ export const normalizeCode = (raw: string): string =>
 
 export const CODE_RULE = /^[A-Z0-9]{3,16}$/;
 
+/** DRZ + digits: a passenger's own promo code, never an agent's. */
+export const PROMO_RULE = /^DRZ[0-9]/;
+
+/** A district or tehsil anyone can be assigned, by id. */
+export interface Area { id: string; name: string; province: string; districtId: string; tehsil: boolean }
+
+const DISTRICT_BY_ID = new Map(DISTRICT_LIST.map(d => [d.id, d]));
+
+export const areaById = (id: string): Area | null => {
+  const d = DISTRICT_BY_ID.get(id);
+  if (d) return { ...d, districtId: d.id, tehsil: false };
+  const t = TEHSIL_LIST.find(x => x.id === id);
+  const parent = t && DISTRICT_BY_ID.get(t.districtId);
+  return t && parent ? { id: t.id, name: t.name, province: parent.province, districtId: parent.id, tehsil: true } : null;
+};
+
+/** Districts by province, each with its tehsils — for pickers. */
+export const AREA_GROUPS: { province: string; districts: { district: Area; tehsils: Area[] }[] }[] = (() => {
+  const tehsilsOf = new Map<string, Area[]>();
+  for (const t of TEHSIL_LIST) {
+    const a = areaById(t.id);
+    if (a) tehsilsOf.set(t.districtId, [...(tehsilsOf.get(t.districtId) ?? []), a]);
+  }
+  const byProvince = new Map<string, { district: Area; tehsils: Area[] }[]>();
+  for (const d of [...DISTRICT_LIST].sort((a, b) => a.name.localeCompare(b.name))) {
+    byProvince.set(d.province, [...(byProvince.get(d.province) ?? []), {
+      district: { ...d, districtId: d.id, tehsil: false },
+      tehsils: (tehsilsOf.get(d.id) ?? []).sort((a, b) => a.name.localeCompare(b.name)),
+    }]);
+  }
+  return [...byProvince].sort(([a], [b]) => a.localeCompare(b)).map(([province, districts]) => ({ province, districts }));
+})();
+
 /** Up to five letters of their name and three digits: "Ali Raza" → "ALIRA482". */
 export const suggestCode = (name: string): string => {
-  const letters = normalizeCode(name).replace(/[0-9]/g, '').slice(0, 5) || 'DRZ';
-  const digits = String(crypto.getRandomValues(new Uint16Array(1))[0] % 900 + 100);
+  const letters = normalizeCode(name).replace(/[0-9]/g, '').slice(0, 5) || 'AGT';
+  // Web Crypto where there is one (the portal); the phone app's runtime has none.
+  const n = globalThis.crypto?.getRandomValues
+    ? globalThis.crypto.getRandomValues(new Uint16Array(1))[0]
+    : Math.floor(Math.random() * 65536);
+  const digits = String(n % 900 + 100);
   return letters + digits;
 };
 
@@ -121,21 +170,22 @@ export const saveAgent = async (
   if (!name) throw new Error('Enter the agent\'s name.');
   if (!PHONE_RULE.test(phone)) throw new Error('Enter a phone number that starts with 03 and has 11 digits.');
 
-  let districtId = '', district = '', province = '', code = '';
+  let districtId = '', district = '', province = '', parentDistrictId = '', code = '';
   if (input.kind === 'district') {
-    const d = DISTRICT_LIST.find(x => x.id === input.districtId);
-    if (!d) throw new Error('Choose the district this agent covers.');
-    const owner = others.find(a => a.id !== agent?.id && a.kind === 'district' && a.districtId === d.id);
-    if (owner) throw new Error(`${d.name} already belongs to ${owner.name}. Change or delete that agent first.`);
-    ({ id: districtId, name: district, province } = d);
+    const area = areaById(input.districtId);
+    if (!area) throw new Error('Choose the district or tehsil this agent covers.');
+    const owner = others.find(a => a.id !== agent?.id && a.kind === 'district' && a.districtId === area.id);
+    if (owner) throw new Error(`${area.name} already belongs to ${owner.name}. Change or delete that agent first.`);
+    ({ id: districtId, name: district, province, districtId: parentDistrictId } = area);
   } else {
     code = normalizeCode(input.code);
     if (!CODE_RULE.test(code)) throw new Error('Use a code of 3 to 16 letters and numbers.');
+    if (PROMO_RULE.test(code)) throw new Error('Codes starting with DRZ and a number are for passengers\' own promo codes. Pick another.');
   }
 
   const ref = agent ? doc(db, 'agents', agent.id) : doc(collection(db, 'agents'));
   const oldCode = agent?.kind === 'code' ? agent.code : '';
-  const fields = { name, phone, kind: input.kind, districtId, district, province, code, active: input.active };
+  const fields = { name, phone, kind: input.kind, districtId, district, province, parentDistrictId, code, active: input.active };
 
   try {
     await runTransaction(db, async tx => {
@@ -190,6 +240,8 @@ export interface Person {
   email: string;
   city: string;
   cityId: string;
+  /** The district the city is in (the city itself for a district). */
+  cityDistrictId: string;
   joinedAt: number;
   referralCode: string;
   agentId: string;
@@ -210,6 +262,7 @@ export const toPerson = (id: string, u: Record<string, unknown>): Person => {
     email: str(u.email),
     city: str(u.city),
     cityId: str(u.cityId),
+    cityDistrictId: str(u.cityDistrictId) || areaById(str(u.cityId))?.districtId || str(u.cityId),
     joinedAt: toMs(u.createdAt),
     referralCode: str(u.referralCode),
     agentId: str(u.agentId),
@@ -226,19 +279,21 @@ export const listPeople = async (): Promise<Person[]> => {
 export const peopleByAgent = (people: Person[], agents: Agent[]): Map<string, Person[]> => {
   const codeAgents = new Map<string, Agent>();
   const byCode = new Map<string, Agent>();
-  const byDistrict = new Map<string, Agent>();
+  // One map for districts and tehsils: their ids never clash.
+  const byArea = new Map<string, Agent>();
   for (const a of agents) {
     if (a.kind === 'code') {
       codeAgents.set(a.id, a);
       if (a.code) byCode.set(a.code, a);
     } else if (a.districtId) {
-      byDistrict.set(a.districtId, a);
+      byArea.set(a.districtId, a);
     }
   }
 
   const out = new Map<string, Person[]>(agents.map(a => [a.id, []]));
   for (const p of people) {
-    const agent = codeAgents.get(p.agentId) ?? byCode.get(p.referralCode) ?? byDistrict.get(p.cityId);
+    const agent = codeAgents.get(p.agentId) ?? byCode.get(p.referralCode)
+      ?? byArea.get(p.cityId) ?? byArea.get(p.cityDistrictId);
     if (agent) out.get(agent.id)!.push(p);
   }
   return out;

@@ -6,9 +6,8 @@ import {
 
 import { useAdminLabel } from '../utils/adminAuthContext';
 import { formatDateOnly, formatDateTime } from '../utils/firebaseValues';
-import { DISTRICT_LIST } from '../data/districts';
 import {
-  deleteAgent, isDriver, listAgents, listPeople, normalizeCode, peopleByAgent, saveAgent, suggestCode,
+  AREA_GROUPS, deleteAgent, isDriver, listAgents, listPeople, normalizeCode, peopleByAgent, saveAgent, suggestCode,
   type Agent, type AgentKind, type DriverState, type Person,
 } from '../utils/agentSchema';
 
@@ -18,12 +17,6 @@ import {
 // (utils/agentSchema.ts says who counts for whom).
 
 type Filter = 'all' | 'district' | 'code';
-
-/** Districts grouped by province, for the picker. */
-const PROVINCES = Array.from(
-  DISTRICT_LIST.reduce((m, d) => m.set(d.province, [...(m.get(d.province) ?? []), d]), new Map<string, typeof DISTRICT_LIST>()),
-).sort(([a], [b]) => a.localeCompare(b))
-  .map(([province, list]) => [province, [...list].sort((a, b) => a.name.localeCompare(b.name))] as const);
 
 const DRIVER_LABEL: Record<DriverState, string> = {
   approved: 'Approved', pending: 'Applied', rejected: 'Rejected', none: '',
@@ -138,8 +131,8 @@ const AgentEditor: React.FC<{
               <label className={`emp-area ${kind === 'district' ? 'checked' : ''}`}>
                 <input type="radio" name="agent-kind" checked={kind === 'district'} onChange={() => setKind('district')} />
                 <span className="emp-area-text">
-                  <strong>Whole district</strong>
-                  <span>Everyone whose city is that district. No code.</span>
+                  <strong>District or tehsil</strong>
+                  <span>Everyone whose city is in that area. No code.</span>
                 </span>
               </label>
             </div>
@@ -164,23 +157,24 @@ const AgentEditor: React.FC<{
             </div>
           ) : (
             <div className="form-group">
-              <label htmlFor="agent-district">District <span className="required">*</span></label>
+              <label htmlFor="agent-district">District or tehsil <span className="required">*</span></label>
               <select id="agent-district" className="form-input" value={districtId}
                 onChange={e => setDistrictId(e.target.value)} required>
-                <option value="">Choose a district…</option>
-                {PROVINCES.map(([province, list]) => (
+                <option value="">Choose a district or tehsil…</option>
+                {AREA_GROUPS.map(({ province, districts }) => (
                   <optgroup key={province} label={province}>
-                    {list.map(d => (
-                      <option key={d.id} value={d.id} disabled={taken.has(d.id)}>
-                        {d.name}{taken.has(d.id) ? ` — ${taken.get(d.id)}` : ''}
+                    {districts.flatMap(({ district, tehsils }) => [district, ...tehsils]).map(a => (
+                      <option key={a.id} value={a.id} disabled={taken.has(a.id)}>
+                        {a.tehsil ? `\u00a0\u00a0\u00a0\u00a0${a.name} (tehsil)` : `${a.name} — whole district`}
+                        {taken.has(a.id) ? ` · ${taken.get(a.id)}` : ''}
                       </option>
                     ))}
                   </optgroup>
                 ))}
               </select>
               <p className="emp-hint">
-                The city people choose at sign-up. Someone in this district who used another agent's code
-                counts for that agent instead.
+                The city people choose at sign-up. A district covers its tehsils too, except a tehsil that has
+                its own agent. Someone here who used another agent's code counts for that agent instead.
               </p>
             </div>
           )}

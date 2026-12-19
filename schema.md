@@ -85,8 +85,9 @@ rider and driver sides are the **same account**.
 | `name` | string | app | Full name ("First Last") |
 | `firstName`, `lastName` | string | app | Name halves |
 | `phone` | string | app (at registration only) | `03XXXXXXXXX`, 11 digits. **Locked in the app after registration — only the portal/support can change it.** |
-| `email` | string | app | Login email |
-| `emailVerified` | boolean | app | |
+| `email` | string | app; portal via `changeUserEmail` | Login email, lower case. The portal changes it (and the Firebase Auth login) only through the `changeUserEmail` Cloud Function: admins and employees with the `users` area. It also updates `driverProfileRequests.email`. |
+| `emailVerified` | boolean | app; `changeUserEmail` | Set `false` when the portal changes the email |
+| `emailChangedAt`, `emailChangedBy` | Timestamp, string | `changeUserEmail` | When the portal last changed the email, and the caller's email |
 | `accountType` | string | app | Always `"user"` |
 | `profileCompleted` | boolean | app | Name + phone present |
 | `profileCompletedAt`, `createdAt` | Timestamp | app | |

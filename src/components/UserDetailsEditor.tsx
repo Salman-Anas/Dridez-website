@@ -3,19 +3,24 @@ import { AlertCircle, Loader, Save, UserPen, X } from 'lucide-react';
 import {
   detailsOf, saveUserDetails, type UserDetails, type UserDetailsSource,
 } from '../utils/userDetailsSchema';
+import { changeUserEmail, isEmail, tidyEmail } from '../utils/userEmail';
+
+type SavedChanges = Partial<UserDetails> & { name?: string; email?: string; emailVerified?: boolean };
 
 /**
- * Lets an admin correct a user's name, ID name, phone, CNIC and address
- * (schema §3.1). Opens over the user's drawer; `onSaved` gets the fields that
- * were written so the page can update its list without a reload.
+ * Lets an admin correct a user's name on ID, phone, CNIC and address
+ * (schema §3.1), and their sign-in email (utils/userEmail.ts). Opens over the
+ * user's drawer; `onSaved` gets the fields that were written so the page can
+ * update its list without a reload.
  */
 export const UserDetailsEditor: React.FC<{
   uid: string;
   user: UserDetailsSource & { email?: string };
   onClose: () => void;
-  onSaved: (changes: Partial<UserDetails> & { name?: string }) => void;
+  onSaved: (changes: SavedChanges) => void;
 }> = ({ uid, user, onClose, onSaved }) => {
   const [form, setForm] = useState<UserDetails>(() => detailsOf(user));
+  const [email, setEmail] = useState(user.email || '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -30,13 +35,25 @@ export const UserDetailsEditor: React.FC<{
   });
 
   const save = async () => {
+    const newEmail = tidyEmail(email);
+    const emailChanged = newEmail !== tidyEmail(user.email || '');
+    if (emailChanged && !isEmail(newEmail)) {
+      setError('Enter a valid email address.');
+      return;
+    }
     setSaving(true);
     setError(null);
+    let changes: SavedChanges = {};
     try {
-      const changes = await saveUserDetails(uid, user, form);
+      changes = await saveUserDetails(uid, user, form);
+      if (emailChanged) {
+        changes = { ...changes, email: await changeUserEmail(uid, newEmail), emailVerified: false };
+      }
       if (Object.keys(changes).length) onSaved(changes);
       onClose();
     } catch (e) {
+      // The details may have saved before the email was refused.
+      if (Object.keys(changes).length) onSaved(changes);
       setError(e instanceof Error ? e.message : 'Could not save the details.');
     } finally {
       setSaving(false);
@@ -77,12 +94,17 @@ export const UserDetailsEditor: React.FC<{
           </section>
 
           <section className="nt-block">
-            <span className="nt-label">Email</span>
-            <div className="ue-readonly">{user.email || '—'}</div>
+            <label className="nt-label" htmlFor="ue-email">Email</label>
+            <input
+              id="ue-email" className="form-input" type="email" inputMode="email" autoComplete="off"
+              value={email} disabled={saving}
+              onChange={e => { setError(null); setEmail(e.target.value); }}
+            />
             <p className="nt-hint">
-              The email is their sign-in address, so it can&apos;t be changed here.
-              Saving doesn&apos;t change their verification status. For a driver, the name, phone and
-              CNIC on their driver application are updated too; edit the vehicle on the Drivers page.
+              Their sign-in address. A new one takes effect at once: they sign in with it and the same
+              password, and it shows as unverified. Saving doesn&apos;t change their ID verification status.
+              For a driver, the name, phone, CNIC and email on their driver application are updated too;
+              edit the vehicle on the Drivers page.
             </p>
           </section>
         </div>
