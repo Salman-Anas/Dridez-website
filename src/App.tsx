@@ -17,6 +17,7 @@ import { Tasks } from './pages/Tasks';
 import { Fares } from './pages/Fares';
 import { Employees } from './pages/Employees';
 import { Agents } from './pages/Agents';
+import { Referrals } from './pages/Referrals';
 import { RequireArea } from './components/RequireArea';
 
 function App() {
@@ -33,6 +34,7 @@ function App() {
             <Route path="rides" element={<RequireArea area="rides"><Rides /></RequireArea>} />
             <Route path="drivers" element={<RequireArea area="drivers"><Drivers /></RequireArea>} />
             <Route path="users" element={<RequireArea area="users"><Users /></RequireArea>} />
+            <Route path="referrals" element={<RequireArea area="users"><Referrals /></RequireArea>} />
             <Route path="payments" element={<RequireArea area="payments"><Payments /></RequireArea>} />
             <Route path="driver-accounts" element={<RequireArea area="payments"><DriverAccounts /></RequireArea>} />
             <Route path="tickets" element={<RequireArea area="tickets"><Tickets /></RequireArea>} />

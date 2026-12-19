@@ -2,7 +2,7 @@ import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Users, Car, CreditCard, Navigation,
-  LogOut, CheckSquare, LifeBuoy, Wallet, X, MessagesSquare, MapPinned, UserCog, Handshake,
+  LogOut, CheckSquare, LifeBuoy, Wallet, X, MessagesSquare, MapPinned, UserCog, Handshake, Gift,
 } from 'lucide-react';
 import { logoutAdmin } from '../utils/auth';
 import { useAdminAuth, useCan } from '../utils/adminAuthContext';
@@ -14,6 +14,7 @@ const LINKS: { to: string; label: string; Icon: typeof Users; end?: boolean; are
   { to: '/rides', label: 'Rides', Icon: Navigation, area: 'rides' },
   { to: '/drivers', label: 'Drivers', Icon: Car, area: 'drivers' },
   { to: '/users', label: 'Users', Icon: Users, area: 'users' },
+  { to: '/referrals', label: 'Referrals', Icon: Gift, area: 'users' },
   { to: '/payments', label: 'Payments', Icon: CreditCard, area: 'payments' },
   { to: '/fares', label: 'District Fares', Icon: MapPinned, area: 'fares' },
   { to: '/driver-accounts', label: 'Driver Accounts', Icon: Wallet, area: 'payments' },
