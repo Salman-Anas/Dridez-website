@@ -1,21 +1,22 @@
 import React, { useState } from 'react';
 import { AlertCircle, Loader, Save, UserPen, X } from 'lucide-react';
 import {
-  detailsOf, saveUserDetails, type UserDetails, type UserDetailsSource,
+  detailsOf, saveUserDetails, type SavedDetails, type UserDetails, type UserDetailsSource,
 } from '../utils/userDetailsSchema';
+import { CityGenderFields } from './CityGenderFields';
 import { changeUserEmail, isEmail, tidyEmail } from '../utils/userEmail';
 
-type SavedChanges = Partial<UserDetails> & { name?: string; email?: string; emailVerified?: boolean };
+type SavedChanges = SavedDetails & { email?: string; emailVerified?: boolean };
 
 /**
- * Lets an admin correct a user's name on ID, phone, CNIC and address
- * (schema §3.1), and their sign-in email (utils/userEmail.ts). Opens over the
+ * Lets an admin correct a user's name on ID, phone, CNIC, address,
+ * gender and city (schema §3.1), and their sign-in email (utils/userEmail.ts). Opens over the
  * user's drawer; `onSaved` gets the fields that were written so the page can
  * update its list without a reload.
  */
 export const UserDetailsEditor: React.FC<{
   uid: string;
-  user: UserDetailsSource & { email?: string };
+  user: UserDetailsSource & { email?: string; city?: string };
   onClose: () => void;
   onSaved: (changes: SavedChanges) => void;
 }> = ({ uid, user, onClose, onSaved }) => {
@@ -24,7 +25,7 @@ export const UserDetailsEditor: React.FC<{
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const field = (key: keyof UserDetails) => ({
+  const field = (key: 'verifiedName' | 'phone' | 'cnic' | 'address') => ({
     id: `ue-${key}`,
     value: form[key],
     onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -91,6 +92,18 @@ export const UserDetailsEditor: React.FC<{
             <input className="form-input" inputMode="numeric" placeholder="13 digits, no dashes" maxLength={15} autoComplete="off" {...field('cnic')} />
             <label className="nt-label ue-gap" htmlFor="ue-address">Address</label>
             <textarea className="form-input form-textarea" rows={3} {...field('address')} />
+          </section>
+
+          <section className="nt-block">
+            <CityGenderFields
+              idPrefix="ue" gender={form.gender} cityId={form.cityId} disabled={saving} unlistedCity={user.city}
+              onGender={gender => { setError(null); setForm(f => ({ ...f, gender })); }}
+              onCity={cityId => { setError(null); setForm(f => ({ ...f, cityId })); }}
+            />
+            <p className="nt-hint">
+              Users can&apos;t change their gender in the app. Women&apos;s ride requests go to women drivers
+              first. The city also decides which district agent they count for.
+            </p>
           </section>
 
           <section className="nt-block">

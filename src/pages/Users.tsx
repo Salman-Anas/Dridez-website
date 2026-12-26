@@ -6,9 +6,10 @@ import {
 } from 'firebase/firestore';
 import { db } from '../firebase';
 import { formatPKR } from '../utils/rideTaxonomy';
-import { useAdminLabel, useCan } from '../utils/adminAuthContext';
+import { useAdminLabel, useCan, useIsAdmin } from '../utils/adminAuthContext';
 import { RiderSpending } from '../components/LedgerStatements';
 import { NotifyComposer, type ContactKind } from '../components/NotifyComposer';
+import { AddUser } from '../components/AddUser';
 import { UserDetailsEditor } from '../components/UserDetailsEditor';
 import { isDeletedAccount, type Recipient } from '../utils/broadcastSchema';
 import {
@@ -19,7 +20,7 @@ import {
   User, Smartphone, Shield, ShieldCheck, ShieldAlert, ShieldX, X, Navigation,
   CheckCircle, XCircle, Clock, Activity, DollarSign, Mail, Phone,
   Loader, ChevronRight, MapPin, Hash, CreditCard, Calendar, LogIn,
-  Search, Monitor, RotateCcw, UserCheck, Info, PauseCircle, PlayCircle, Bell, Trash2, MessagesSquare, UserPen
+  Search, Monitor, RotateCcw, UserCheck, Info, PauseCircle, PlayCircle, Bell, Trash2, MessagesSquare, UserPen, UserPlus
 } from 'lucide-react';
 
 // ─── Types ───────────────────────────────────────────────────────────────────
@@ -41,6 +42,7 @@ interface UserProfile {
   address?: string;
   /** Asked at sign-up since app 2026-12-07 (dridez/constants/cityGender.ts). */
   gender?: 'male' | 'female';
+  cityId?: string;
   city?: string;
   cityProvince?: string;
   accountType?: string;
@@ -698,6 +700,7 @@ export const Users: React.FC = () => {
   // Recorded as `verifiedBy` so a decision can be traced to the admin who made it.
   const adminLabel = useAdminLabel();
   const canMessage = useCan()('chats');
+  const isAdmin = useIsAdmin();
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedUser, setSelectedUser] = useState<UserProfile | null>(null);
@@ -705,6 +708,7 @@ export const Users: React.FC = () => {
   // null: closed; [] : opened from the header; [uid]: opened from a user's drawer.
   const [notifyFor, setNotifyFor] = useState<{ uids: string[]; kind: ContactKind } | null>(null);
   const [editing, setEditing] = useState<UserProfile | null>(null);
+  const [adding, setAdding] = useState(false);
   // Kept in the URL (/users?device=ios&status=verified), so the dashboard's
   // cards can link straight to a filtered list. Older ?filter= links still work.
   const [searchParams, setSearchParams] = useSearchParams();
@@ -802,9 +806,14 @@ export const Users: React.FC = () => {
               <MessagesSquare size={15} /> Message users
             </button>
           )}
-          <button className="page-head-btn" onClick={() => setNotifyFor({ uids: [], kind: 'notification' })} disabled={loading}>
+          <button className={`page-head-btn ${isAdmin ? 'secondary' : ''}`} onClick={() => setNotifyFor({ uids: [], kind: 'notification' })} disabled={loading}>
             <Bell size={15} /> Notify users
           </button>
+          {isAdmin && (
+            <button className="page-head-btn" onClick={() => setAdding(true)} disabled={loading}>
+              <UserPlus size={15} /> Add user
+            </button>
+          )}
         </div>
       </div>
 
@@ -903,6 +912,13 @@ export const Users: React.FC = () => {
           onSetSuspended={handleSetSuspended}
           onNotify={uid => setNotifyFor({ uids: [uid], kind: 'notification' })}
           onEdit={() => setEditing(selectedUser)}
+        />
+      )}
+
+      {adding && (
+        <AddUser
+          onClose={() => setAdding(false)}
+          onCreated={user => setUsers(prev => [{ id: user.uid, ...user }, ...prev])}
         />
       )}
 

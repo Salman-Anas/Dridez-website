@@ -5934,6 +5934,21 @@ a.dv-revoke-btn {
   text-transform: uppercase;
 }
 
+.au-done {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 18px;
+  color: var(--accent-green);
+  font-weight: 600;
+}
+
+.au-value {
+  color: var(--text-primary);
+  font-size: 0.95rem;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 520px) {
   .ue-row {
     grid-template-columns: minmax(0, 1fr);

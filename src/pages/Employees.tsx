@@ -10,19 +10,13 @@ import {
   AREAS, MIN_PASSWORD, areaLabel, createEmployee, deleteEmployee, listEmployees, saveEmployee,
   sendEmployeePasswordReset, type Area, type Employee,
 } from '../utils/employeeSchema';
+import { generatePassword } from '../utils/password';
 
 // ─── Employees ───────────────────────────────────────────────────────────────
 // Admins only. Gives people a portal login that opens only the areas picked
 // here; the security rules enforce the same list (utils/employeeSchema.ts).
 
 type Filter = 'active' | 'off' | 'all';
-
-/** A password nobody has to invent: 14 characters, no look-alikes. */
-const generatePassword = (): string => {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-  const bytes = crypto.getRandomValues(new Uint8Array(14));
-  return Array.from(bytes, b => chars[b % chars.length]).join('');
-};
 
 const AreaChips: React.FC<{ areas: Area[] }> = ({ areas }) =>
   areas.length

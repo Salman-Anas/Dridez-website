@@ -89,6 +89,9 @@ rider and driver sides are the **same account**.
 | `emailVerified` | boolean | app; `changeUserEmail` | Set `false` when the portal changes the email |
 | `emailChangedAt`, `emailChangedBy` | Timestamp, string | `changeUserEmail` | When the portal last changed the email, and the caller's email |
 | `accountType` | string | app | Always `"user"` |
+| `createdBy` | string | **portal** | Only on accounts an admin made with **Add user** (Users page, `portal/src/utils/newUserSchema.ts`): the admin's email. The login and this document are made in the browser, with the same fields as sign-up except the device and login ones, which stay empty until they sign in |
+| `gender` | `"male"` \| `"female"` | app (sign-up); **portal** | Since 2026-12-07. The app sets it once; only the portal can change it. Decides women-drivers-first |
+| `cityId`, `city`, `cityProvince`, `cityDistrictId` | string | app; **portal** | Home city: a district's or tehsil's P-code, its name, province, and the district it's in. Always written together (`src/utils/cityGender.ts`) |
 | `profileCompleted` | boolean | app | Name + phone present |
 | `profileCompletedAt`, `createdAt` | Timestamp | app | |
 | `devicePlatform` | `"android"` \| `"ios"` | app | Platform at registration |
