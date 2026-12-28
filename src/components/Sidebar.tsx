@@ -16,7 +16,7 @@ const LINKS: { to: string; label: string; Icon: typeof Users; end?: boolean; are
   { to: '/users', label: 'Users', Icon: Users, area: 'users' },
   { to: '/referrals', label: 'Referrals', Icon: Gift, area: 'users' },
   { to: '/payments', label: 'Payments', Icon: CreditCard, area: 'payments' },
-  { to: '/fares', label: 'District Fares', Icon: MapPinned, area: 'fares' },
+  { to: '/fares', label: 'Fares', Icon: MapPinned, area: 'fares' },
   { to: '/driver-accounts', label: 'Driver Accounts', Icon: Wallet, area: 'payments' },
   { to: '/support-chat', label: 'Support Chat', Icon: MessagesSquare, area: 'chats' },
   { to: '/tickets', label: 'Support Tickets', Icon: LifeBuoy, area: 'tickets' },

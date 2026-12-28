@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  collection, getDocs, getDoc, doc, query, where,
+  collection, documentId, getDocs, getDoc, doc, query, where,
   writeBatch, serverTimestamp,
 } from 'firebase/firestore';
 import { db } from '../firebase';
@@ -27,6 +27,8 @@ import {
 import { useAdminLabel, useCan } from '../utils/adminAuthContext';
 import { NotifyComposer, type ContactKind } from '../components/NotifyComposer';
 import { DriverDetailsEditor } from '../components/DriverDetailsEditor';
+import { CityFilter } from '../components/CityFilter';
+import { cityLabel, livesIn, type CitySource } from '../utils/cityGender';
 import type { DriverDetailsChanges } from '../utils/driverDetailsSchema';
 import type { Recipient } from '../utils/broadcastSchema';
 import {
@@ -60,7 +62,10 @@ interface UserAccount {
   email?: string;
   cnic?: string;
   gender?: string;
+  cityId?: string;
   city?: string;
+  cityProvince?: string;
+  cityDistrictId?: string;
   verificationStatus?: string;
   driver?: boolean;
   driverApplicationStatus?: string;
@@ -605,7 +610,8 @@ const DriverDrawer: React.FC<{
                   <Detail icon={<CreditCard size={11} />} label="Account CNIC" value={account.cnic} mono />
                   <Detail icon={<UserCheck size={11} />} label="Gender"
                     value={account.gender === 'female' ? 'Female' : account.gender === 'male' ? 'Male' : undefined} />
-                  <Detail icon={<MapPin size={11} />} label="City" value={account.city} />
+                  <Detail icon={<MapPin size={11} />} label="City"
+                    value={cityLabel(account) ? cityLabel(account) + (account.cityProvince ? ', ' + account.cityProvince : '') : undefined} />
                   <Detail icon={<Shield size={11} />} label="Driver Mode" value={
                     <span className={account.driver ? 'text-green' : 'text-orange'}>
                       {account.driver ? 'Unlocked' : 'Locked'}
@@ -989,8 +995,9 @@ const DriverCard: React.FC<{
   driver: Driver;
   presence?: OnlinePresence;
   liveRide?: LiveRide;
+  city: string;
   onClick: () => void;
-}> = ({ driver, presence, liveRide, onClick }) => {
+}> = ({ driver, presence, liveRide, city, onClick }) => {
   const initials = (driver.fullName || 'D')
     .split(' ').map(w => w[0]).join('').slice(0, 2).toUpperCase();
   const status = getStatus(driver);
@@ -1018,6 +1025,7 @@ const DriverCard: React.FC<{
             {title ? ` · ${title}` : ''}
             {driver.carPlate ? ` · ${driver.carPlate}` : ''}
           </span>
+          {city && <span className="dv-vehicle-chip"><MapPin size={11} /> {city}</span>}
           {getOwnership(driver) === 'driver' && (
             <span className="dv-freight-chip" title={`Owner: ${getOwnerName(driver) || 'not given'}`}>
               <KeyRound size={11} /> Not the owner
@@ -1084,6 +1092,9 @@ export const Drivers: React.FC = () => {
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('all');
   const [activityFilter, setActivityFilter] = useState<ActivityFilter>('any');
   const [sort, setSort] = useState<SortKey>('newest');
+  const [cityFilter, setCityFilter] = useState('');
+  /** Each applicant's city, from their account: applications don't hold one. */
+  const [cities, setCities] = useState<Record<string, CitySource>>({});
   // null: closed; [] : opened from the header; [uid]: opened from a driver's drawer.
   const [notifyFor, setNotifyFor] = useState<{ uids: string[]; kind: ContactKind } | null>(null);
   const [editing, setEditing] = useState<{
@@ -1101,8 +1112,20 @@ export const Drivers: React.FC = () => {
         const list: Driver[] = [];
         snap.forEach(d => list.push({ id: d.id, ...d.data() } as Driver));
         setDrivers(list);
+        void fetchCities([...new Set(list.map(d => getUid(d, d.id)))]);
       } catch (e) { console.error(e); }
       finally { setLoading(false); }
+    };
+    // Firestore takes at most 30 ids in one query.
+    const fetchCities = async (uids: string[]) => {
+      const chunks = Array.from({ length: Math.ceil(uids.length / 30) }, (_, i) => uids.slice(i * 30, i * 30 + 30));
+      try {
+        const snaps = await Promise.all(chunks.map(ids =>
+          getDocs(query(collection(db, 'users'), where(documentId(), 'in', ids)))));
+        const next: Record<string, CitySource> = {};
+        for (const snap of snaps) snap.forEach(d => { next[d.id] = d.data() as CitySource; });
+        setCities(next);
+      } catch (e) { console.error('[drivers] cities load failed', e); }
     };
     fetchDrivers();
   }, []);
@@ -1161,6 +1184,7 @@ export const Drivers: React.FC = () => {
 
   const presenceOf = (d: Driver) => activity.online.get(getUid(d, d.id));
   const rideOf = (d: Driver) => activity.onRide.get(getUid(d, d.id));
+  const cityOf = (d: Driver): CitySource => cities[getUid(d, d.id)] ?? {};
   const activityCounts: Record<Exclude<ActivityFilter, 'any'>, number> = {
     online: drivers.filter(d => presenceOf(d) || rideOf(d)).length,
     on_ride: drivers.filter(d => rideOf(d)).length,
@@ -1187,6 +1211,7 @@ export const Drivers: React.FC = () => {
       || (d.carPlate || '').toLowerCase().includes(q)
       || getVehicleTitle(d).toLowerCase().includes(q)
       || getOwnerName(d).toLowerCase().includes(q)
+      || cityLabel(cityOf(d)).toLowerCase().includes(q)
       || (q.replace(/\D/g, '') !== '' && getOwnerCnic(d).includes(q.replace(/\D/g, '')));
     const matchStatus = statusFilter === 'all' || getStatus(d) === statusFilter;
     const matchActivity =
@@ -1204,8 +1229,11 @@ export const Drivers: React.FC = () => {
           || (vehicle.vehicleType === 'car' && !vehicle.carClass)
       : option ? matchesVehicleFilter(vehicle, option)
       : true;
-    return matchSearch && matchStatus && matchType && matchActivity;
+    const matchCity = !cityFilter || livesIn(cityOf(d), cityFilter);
+    return matchSearch && matchStatus && matchType && matchActivity && matchCity;
   });
+
+  const driverCities = useMemo(() => drivers.map(d => cities[getUid(d, d.id)] ?? {}), [drivers, cities]);
 
   const sorted = [...filtered].sort((a, b) => {
     if (sort === 'name') return (a.fullName || '').localeCompare(b.fullName || '');
@@ -1253,7 +1281,7 @@ export const Drivers: React.FC = () => {
         <button
           className={`dv-filter-pill dv-filter-live ${activityFilter === 'online' ? 'active' : ''}`}
           onClick={() => setActivityFilter(a => a === 'online' ? 'any' : 'online')}
-          title="Drivers with a location update in the last 30 minutes, or on a ride"
+          title="Drivers who had the app open in the last 24 hours and didn't go offline, or on a ride"
         >
           <span className="dv-live-dot" /> Online now
           <span className="dv-pill-count">{activity.loading ? '…' : activityCounts.online}</span>
@@ -1295,6 +1323,7 @@ export const Drivers: React.FC = () => {
             )}
           </select>
         </label>
+        <CityFilter people={driverCities} value={cityFilter} onChange={setCityFilter} />
         <label className="dv-select-wrap">
           <ArrowUpDown size={14} />
           <select value={sort} onChange={e => setSort(e.target.value as SortKey)}>
@@ -1328,7 +1357,7 @@ export const Drivers: React.FC = () => {
         <Search size={16} style={{ color: 'var(--text-secondary)' }} />
         <input
           className="users-search-input"
-          placeholder="Search by name, phone, email, CNIC, plate, vehicle or owner…"
+          placeholder="Search by name, phone, email, CNIC, plate, vehicle, owner or city…"
           value={search}
           onChange={e => setSearch(e.target.value)}
         />
@@ -1350,6 +1379,7 @@ export const Drivers: React.FC = () => {
               driver={driver}
               presence={presenceOf(driver)}
               liveRide={rideOf(driver)}
+              city={cityLabel(cityOf(driver))}
               onClick={() => setSelected(driver)}
             />
           ))}
@@ -1391,6 +1421,8 @@ export const Drivers: React.FC = () => {
             setDrivers(prev => prev.map(d => d.id === id ? { ...d, ...changes.application } : d));
             setSelected(prev => prev?.id === id ? { ...prev, ...changes.application } : prev);
             editing.applyToAccount(changes.account);
+            const uid = getUid(editing.driver, id);
+            setCities(prev => ({ ...prev, [uid]: { ...prev[uid], ...changes.account } }));
           }}
         />
       )}

@@ -44,7 +44,7 @@ export const PrivacyPolicy: React.FC = () => {
             <p style={{ margin: 0 }}>
               Drivers are set to <strong>&ldquo;Online&rdquo;</strong> automatically when they open the driver side of the Dridez app, and can switch to <strong>&ldquo;Offline&rdquo;</strong> at any time. While a Driver is online and the app is open on screen, it shares their location about every 30 seconds so nearby ride requests can be matched to them. During an accepted trip, the Driver&rsquo;s location is also shared with that trip&rsquo;s Passenger so they can follow the car.
               <br /><br />
-              <strong>Dridez does not collect location in the background.</strong> When the app is minimised, the screen is locked or the app is closed, no new location is collected. The last location shared is kept for up to 30 minutes so the Driver can still receive nearby requests as notifications, after which they are treated as offline. Switching to Offline or signing out removes it straight away.
+              <strong>Dridez does not collect location in the background.</strong> When the app is minimised, the screen is locked or the app is closed, no new location is collected. The last location shared is kept for up to 24 hours so the Driver can still receive nearby requests as notifications, after which they are treated as offline. Switching to Offline or signing out removes it straight away.
             </p>
           </div>
           <h4>Passenger Foreground Location Tracking</h4>

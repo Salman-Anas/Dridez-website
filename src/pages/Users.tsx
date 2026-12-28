@@ -10,8 +10,10 @@ import { useAdminLabel, useCan, useIsAdmin } from '../utils/adminAuthContext';
 import { RiderSpending } from '../components/LedgerStatements';
 import { NotifyComposer, type ContactKind } from '../components/NotifyComposer';
 import { AddUser } from '../components/AddUser';
+import { CityFilter } from '../components/CityFilter';
 import { UserDetailsEditor } from '../components/UserDetailsEditor';
 import { isDeletedAccount, type Recipient } from '../utils/broadcastSchema';
+import { cityLabel, livesIn } from '../utils/cityGender';
 import {
   getPlatform, getVerification, platformLabel,
   type Platform, type Verification,
@@ -45,6 +47,7 @@ interface UserProfile {
   cityId?: string;
   city?: string;
   cityProvince?: string;
+  cityDistrictId?: string;
   accountType?: string;
   verificationStatus?: string;
   verificationSubmitted?: boolean;
@@ -391,7 +394,7 @@ const UserHistoryDrawer: React.FC<{
               <Detail icon={<MapPin size={11} />} label="Address" value={user.address} full />
               <Detail icon={<User size={11} />} label="Gender" value={genderLabel(user.gender)} />
               <Detail icon={<MapPin size={11} />} label="City"
-                value={user.city ? user.city + (user.cityProvince ? ', ' + user.cityProvince : '') : undefined} />
+                value={cityLabel(user) ? cityLabel(user) + (user.cityProvince ? ', ' + user.cityProvince : '') : undefined} />
               <Detail
                 icon={<Calendar size={11} />}
                 label="Details Submitted"
@@ -709,7 +712,7 @@ export const Users: React.FC = () => {
   const [notifyFor, setNotifyFor] = useState<{ uids: string[]; kind: ContactKind } | null>(null);
   const [editing, setEditing] = useState<UserProfile | null>(null);
   const [adding, setAdding] = useState(false);
-  // Kept in the URL (/users?device=ios&status=verified), so the dashboard's
+  // Kept in the URL (/users?device=ios&status=verified&city=PK610), so the dashboard's
   // cards can link straight to a filtered list. Older ?filter= links still work.
   const [searchParams, setSearchParams] = useSearchParams();
   const legacy = searchParams.get('filter') ?? '';
@@ -717,12 +720,15 @@ export const Users: React.FC = () => {
   const statusParam = searchParams.get('status') ?? (legacy in STATUS_LABEL ? legacy : '');
   const device: DeviceFilter = deviceParam in DEVICE_LABEL ? deviceParam as DeviceFilter : 'all';
   const status: StatusFilter = statusParam in STATUS_LABEL ? statusParam as StatusFilter : 'all';
-  const setFilters = (next: { device?: DeviceFilter; status?: StatusFilter }) => {
+  const city = searchParams.get('city') ?? '';
+  const setFilters = (next: { device?: DeviceFilter; status?: StatusFilter; city?: string }) => {
+    const c = next.city ?? city;
     const d = next.device ?? device;
     const st = next.status ?? status;
     setSearchParams({
       ...(d !== 'all' ? { device: d } : {}),
       ...(st !== 'all' ? { status: st } : {}),
+      ...(c ? { city: c } : {}),
     }, { replace: true });
   };
 
@@ -776,11 +782,12 @@ export const Users: React.FC = () => {
     }
   };
 
-  // Each row counts what choosing it would show, given the other row's choice.
+  // Each row counts what choosing it would show, given the other filters.
+  const matchesCity = (u: UserProfile) => !city || livesIn(u, city);
   const deviceCounts = Object.fromEntries((Object.keys(DEVICE_LABEL) as DeviceFilter[]).map(d =>
-    [d, users.filter(u => matchesDevice(u, d) && matchesStatus(u, status)).length])) as Record<DeviceFilter, number>;
+    [d, users.filter(u => matchesDevice(u, d) && matchesStatus(u, status) && matchesCity(u)).length])) as Record<DeviceFilter, number>;
   const statusCounts = Object.fromEntries((Object.keys(STATUS_LABEL) as StatusFilter[]).map(st =>
-    [st, users.filter(u => matchesDevice(u, device) && matchesStatus(u, st)).length])) as Record<StatusFilter, number>;
+    [st, users.filter(u => matchesDevice(u, device) && matchesStatus(u, st) && matchesCity(u)).length])) as Record<StatusFilter, number>;
 
   const filtered = users.filter(u => {
     const q = search.toLowerCase().trim();
@@ -789,8 +796,9 @@ export const Users: React.FC = () => {
       || (u.phone || '').includes(q)
       || (u.email || '').toLowerCase().includes(q)
       || (u.cnic || '').includes(q)
+      || cityLabel(u).toLowerCase().includes(q)
       || (u.uid || u.id).toLowerCase().includes(q);
-    return matchSearch && matchesDevice(u, device) && matchesStatus(u, status);
+    return matchSearch && matchesDevice(u, device) && matchesStatus(u, status) && matchesCity(u);
   });
 
   return (
@@ -849,12 +857,16 @@ export const Users: React.FC = () => {
         </div>
       </div>
 
+      <div className="dv-control-row">
+        <CityFilter people={users} value={city} onChange={id => setFilters({ city: id })} />
+      </div>
+
       {/* Search */}
       <div className="users-search-bar">
         <Search size={16} style={{ color: 'var(--text-secondary)' }} />
         <input
           type="text"
-          placeholder="Search by name, phone, email, CNIC or UID…"
+          placeholder="Search by name, phone, email, CNIC, city or UID…"
           value={search}
           onChange={e => setSearch(e.target.value)}
           className="users-search-input"
@@ -887,6 +899,9 @@ export const Users: React.FC = () => {
                     <PlatformBadge platform={platform} />
                     <VerifyBadge state={verification} small />
                     {(user.suspended || isDeletedAccount(user)) && <SuspendedBadge deleted={isDeletedAccount(user)} />}
+                    {cityLabel(user) && (
+                      <span className="user-os-badge"><MapPin size={10} /> {cityLabel(user)}</span>
+                    )}
                     {user.loginCount != null && (
                       <span className="user-os-badge"><LogIn size={10} /> {user.loginCount}</span>
                     )}

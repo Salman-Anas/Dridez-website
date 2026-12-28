@@ -245,7 +245,7 @@ entries, minus `ctc_commission_refund` amounts, per period / per driver.
 This single document once held the flat per-km rates, base fares and
 commission (`comission`, `ctc_commission`, `mini_ac`, `base_mini_ac`, …). It
 was deleted at the owner's request once every national price and both
-commissions were set on District Fares (`fareZones`). The app and Cloud
+commissions were set on the Fares page (`fareZones`). The app and Cloud
 Functions still try it as a last fallback and read a missing document as
 empty, so nothing breaks — but **don't recreate it**: set prices and
 commission in `fareZones`. A ride type with no district or national price has
@@ -476,16 +476,16 @@ trips.
 ### 4.4 `drivers_online/{driverUid}`
 `{ latitude, longitude, cabTypes: { <cabtype>: true, … }, busy, updatedAt (server ms) }`.
 Written every 30 s while a driver is online in the app; removed when they go
-offline or sign out. A driver counts as online for **30 minutes** after the
+offline or sign out. A driver counts as online for **24 hours** after the
 last update (so they keep getting nearby requests after closing the app).
 **Portal:** can read this for a live "drivers online" map; ignore entries
-with `updatedAt` older than 30 minutes.
+with `updatedAt` older than 24 hours.
 
 ---
 
 ## 5. Suggested portal features (checklist)
 
-- [x] ~~Rates & commission editor for `rates/rates`~~ — superseded by District Fares (`fareZones`); the document is deleted (§3.4).
+- [x] ~~Rates & commission editor for `rates/rates`~~ — superseded by the Fares page (`fareZones`); the document is deleted (§3.4).
 - [ ] **App version editor** for `config/appVersion` (§3.5), with a warning on `minVersion`.
 - [ ] **Driver applications queue**: `driverProfileRequests` where `status == "pending"`; approve/reject exactly as in §3.2.
 - [ ] **Identity verification queue**: `users` where `verificationSubmitted == true && verificationStatus == "unverified"`; verify/reject as in §3.1.

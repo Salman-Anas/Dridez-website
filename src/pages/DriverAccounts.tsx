@@ -381,7 +381,7 @@ const AccountDrawer: React.FC<DrawerProps> = ({ row, periodLabel, ridesById, onC
                         <td className="num cell-dim">{formatPKR(m.fare)}</td>
                         <td className="num cell-dim">
                           {(m.rate * 100).toFixed(1)}%
-                          {!m.rateFromRide && <span className="da-rate-note" title="The ride recorded no rate, so the national commission currently set on District Fares was used">*</span>}
+                          {!m.rateFromRide && <span className="da-rate-note" title="The ride recorded no rate, so the national commission currently set on the Fares page was used">*</span>}
                         </td>
                         <td className="num da-missed">{formatPKR(m.amount)}</td>
                       </tr>
@@ -397,7 +397,7 @@ const AccountDrawer: React.FC<DrawerProps> = ({ row, periodLabel, ridesById, onC
                 {sortedMissed.some(m => !m.rateFromRide) && (
                   <p className="da-footnote">
                     * the ride recorded no commission rate of its own, so the national commission
-                    currently set on District Fares was applied.
+                    currently set on the Fares page was applied.
                   </p>
                 )}
               </div>
@@ -549,7 +549,7 @@ export const DriverAccounts: React.FC = () => {
       ]);
 
       // A ride with no rate of its own is charged the national commission set
-      // on District Fares.
+      // on the Fares page.
       const national = nationalSnap.exists() ? nationalSnap.data() : {};
       const inCityRate = parseCommission(national.commission);
       const ctcRate = parseCommission(national.ctcCommission);
@@ -560,7 +560,7 @@ export const DriverAccounts: React.FC = () => {
       if (unset.length) {
         setRateNote(
           `No ${unset.join(' or ')} commission rate is configured, so missed commission cannot be ` +
-          'worked out for those cancelled rides. Set the national commission on District Fares.',
+          'worked out for those cancelled rides. Set the national commission on the Fares page.',
         );
       }
 

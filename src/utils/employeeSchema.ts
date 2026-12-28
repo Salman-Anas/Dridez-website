@@ -36,7 +36,7 @@ export const AREAS = [
   { key: 'drivers', label: 'Drivers', page: '/drivers', hint: 'Driver applications: approve or reject, correct vehicle details, notify drivers.' },
   { key: 'users', label: 'Users', page: '/users', hint: 'Accounts: verify or reject IDs, suspend, correct details, notify passengers.' },
   { key: 'payments', label: 'Payments', page: '/payments', hint: 'Payments and Driver Accounts: fares collected, wallets and ledgers. View only.' },
-  { key: 'fares', label: 'District Fares', page: '/fares', hint: 'National and district prices, night and peak hours, commission.' },
+  { key: 'fares', label: 'Fares', page: '/fares', hint: 'National and district prices, night and peak hours, special days, commission.' },
   { key: 'chats', label: 'Support Chats', page: '/support-chat', hint: 'Answer and start support conversations, and message people in bulk.' },
   { key: 'tickets', label: 'Support Tickets', page: '/tickets', hint: 'Reply to tickets and change their status.' },
 ] as const;

@@ -3,22 +3,44 @@ import {
   collection, deleteDoc, doc, getDocs, serverTimestamp, setDoc, writeBatch,
 } from 'firebase/firestore';
 import {
-  AlertCircle, CheckCircle, Copy, Globe2, Loader, MapPin, Plus, RefreshCw, Save, Search,
+  AlertCircle, CalendarDays, CheckCircle, Copy, Globe2, Loader, MapPin, Plus, RefreshCw, Save, Search,
   Trash2, Undo2, X,
 } from 'lucide-react';
 
 import { db } from '../firebase';
 import { useAdminLabel } from '../utils/adminAuthContext';
+import { AREA_GROUPS } from '../utils/agentSchema';
 import {
-  BANDS, CITY_TYPES, DISTRICTS, NATIONAL_ZONE, PROVINCES, VEHICLE_TYPES, seatShareRows, seatSharesOf,
-  cleanHours, cleanRule, copyRule, emptyHours, emptyRule, fareForRule, minutesOf, parseCommission, roundFare,
-  type FareBand, type FareBandDoc, type FareHours, type FareRule, type FareZoneDoc,
+  BANDS, CITY_TYPES, DISTRICTS, NATIONAL_ZONE, PROVINCES, VEHICLE_TYPES, WEEKDAYS, seatShareRows, seatSharesOf,
+  cleanHours, cleanRule, cleanSpecialDays, copyRule, datesCover, datesOverlap, describeDates, emptyHours, emptyRule,
+  fareForRule, isDay, minutesOf, parseCommission, roundFare, todayPkt,
+  type District, type FareBand, type FareBandDoc, type FareHours, type FareRule, type FareZoneDoc, type SpecialDates,
 } from '../utils/fareZones';
 
 /* ─── Helpers ──────────────────────────────────────────────────────────────── */
 
 const zoneName = (id: string): string =>
   id === NATIONAL_ZONE ? 'National (all districts)' : DISTRICTS.find(d => d.id === id)?.name ?? id;
+
+/** The tehsils and cities in each district — the list people choose their city from. */
+const PLACES_IN = new Map<string, string[]>(AREA_GROUPS.flatMap(g => g.districts.map(d => [
+  d.district.id,
+  [...d.tehsils, ...d.cities].map(p => p.name).sort((a, b) => a.localeCompare(b)),
+] as [string, string[]])));
+
+/** Letters and digits only, so "lalamusa" finds "Lala Musa". */
+const searchKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/**
+ * Whether a search finds a district: by its name or province, or by a city or
+ * tehsil in it. `places` are the ones that matched, to show why it's listed.
+ */
+const findDistrict = (d: District, query: string): { found: boolean; places: string[] } => {
+  const q = searchKey(query);
+  if (!q) return { found: !query.trim(), places: [] };
+  const places = (PLACES_IN.get(d.id) ?? []).filter(p => searchKey(p).includes(q));
+  return { found: places.length > 0 || searchKey(d.name).includes(q) || searchKey(d.province).includes(q), places };
+};
 
 const pkr = (n: number) => 'PKR ' + Math.round(n).toLocaleString();
 
@@ -28,10 +50,23 @@ interface RuleSet {
   cityToCity: Record<string, FareRule | null>;
 }
 
+/** A special day being edited: the days it falls on, and its prices. */
+interface SpecialDraft extends RuleSet, SpecialDates { id: string; name: string }
+
+/** The prices on show: a time of day, or one special day. */
+type PriceTab = FareBand | `special:${string}`;
+const specialTab = (id: string): PriceTab => `special:${id}`;
+const specialOf = (d: Draft, tab: PriceTab): SpecialDraft | undefined =>
+  tab.startsWith('special:') ? d.specialDays.find(s => specialTab(s.id) === tab) : undefined;
+
+/** What a special day is called: its name, else the days it falls on. */
+const specialName = (s: SpecialDraft): string => s.name.trim() || describeDates(s) || 'New special day';
+
 /** What's being edited. The top-level vehicles / cityToCity are the day prices. */
 interface Draft extends RuleSet {
   night: RuleSet;
   peak: RuleSet;
+  specialDays: SpecialDraft[];
   /** When night and peak apply; null = no hours of its own (a district then uses national's). */
   hours: FareHours | null;
   /** Percent as typed ("10"), '' for "follow national". */
@@ -60,6 +95,7 @@ function toDraft(d: FareZoneDoc | undefined): Draft {
     ...toRuleSet(d),
     night: toRuleSet(d?.night),
     peak: toRuleSet(d?.peak),
+    specialDays: cleanSpecialDays(d?.specialDays).map(s => ({ ...s, ...toRuleSet(s) })),
     hours: cleanHours(d?.hours),
     commission: pct(d?.commission),
     ctcCommission: pct(d?.ctcCommission),
@@ -85,12 +121,19 @@ const shareFractions = (pcts: Record<number, string>): Record<string, number> | 
   return out;
 };
 
-/** The rules of one band of a draft. */
-const rulesOf = (d: Draft, band: FareBand): RuleSet => (band === 'day' ? d : d[band]);
+/** The rules of one tab of a draft. */
+const rulesOf = (d: Draft, tab: PriceTab): RuleSet =>
+  tab === 'night' || tab === 'peak' ? d[tab] : specialOf(d, tab) ?? d;
 
-/** A draft with one rule of one band replaced. */
-function withRule(d: Draft, band: FareBand, group: Group, key: string, r: FareRule | null): Draft {
+/** A draft with one rule of one tab replaced. */
+function withRule(d: Draft, band: PriceTab, group: Group, key: string, r: FareRule | null): Draft {
   if (band === 'day') return { ...d, [group]: { ...d[group], [key]: r } };
+  if (band !== 'night' && band !== 'peak') {
+    return {
+      ...d,
+      specialDays: d.specialDays.map(s => (specialTab(s.id) === band ? { ...s, [group]: { ...s[group], [key]: r } } : s)),
+    };
+  }
   const set = d[band];
   return { ...d, [band]: { ...set, [group]: { ...set[group], [key]: r } } };
 }
@@ -117,6 +160,9 @@ function fromDraft(id: string, draft: Draft): Record<string, unknown> {
     cityToCity: pick(draft.cityToCity),
     night: { vehicles: pick(draft.night.vehicles), cityToCity: pick(draft.night.cityToCity) },
     peak: { vehicles: pick(draft.peak.vehicles), cityToCity: pick(draft.peak.cityToCity) },
+    specialDays: cleanSpecialDays(draft.specialDays.map(s => ({
+      ...s, name: s.name.trim(), vehicles: pick(s.vehicles), cityToCity: pick(s.cityToCity),
+    }))),
     hours: draft.hours ? cleanHours(draft.hours) : null,
     // What shared seats cost is one setting for the whole country.
     ...(id === NATIONAL_ZONE ? { seatShare: shareFractions(draft.seatShare) } : {}),
@@ -145,6 +191,21 @@ function problems(draft: Draft): string[] {
     for (const v of VEHICLE_TYPES) check(v.label + tag, set.vehicles[v.key]);
     for (const c of CITY_TYPES) check(`City to city · ${c.label}${tag}`, set.cityToCity[c.key]);
   }
+  draft.specialDays.forEach((s, i) => {
+    const name = specialName(s);
+    if (s.repeat === 'weekly') {
+      if (!s.weekdays.length) out.push(`${name}: choose at least one weekday`);
+    } else if (!isDay(s.from)) out.push(`${name}: choose a date`);
+    else if (s.to && (!isDay(s.to) || s.to < s.from)) out.push(`${name}: the last day is before the first`);
+    if (!Object.values(s.vehicles).some(Boolean) && !Object.values(s.cityToCity).some(Boolean)) {
+      out.push(`${name}: set at least one price for it, or remove it`);
+    }
+    for (const v of VEHICLE_TYPES) check(`${v.label} (${name})`, s.vehicles[v.key]);
+    for (const c of CITY_TYPES) check(`City to city · ${c.label} (${name})`, s.cityToCity[c.key]);
+    for (const other of draft.specialDays.slice(i + 1)) {
+      if (datesOverlap(s, other)) out.push(`${name} and ${specialName(other)} fall on the same day: keep one, or change its days`);
+    }
+  });
   // Shared seats: each a percent of the full car, more seats never cheaper.
   const shares = shareFractions(draft.seatShare);
   if (!shares) out.push('Shared seats: enter a percentage between 0 and 100 for 1, 2 and 3 seats');
@@ -433,6 +494,79 @@ const HoursEditor: React.FC<{
   );
 };
 
+/* ─── Special days ─────────────────────────────────────────────────────────── */
+
+const DateField: React.FC<{ label: string; value: string; min?: string; onChange: (v: string) => void }> = ({ label, value, min, onChange }) => (
+  <label className="fz-field">
+    <span className="fz-field-label">{label}</span>
+    <span className="fz-input-wrap">
+      <input type="date" className="fz-input" value={value} min={min} onChange={e => onChange(e.target.value)} />
+    </span>
+  </label>
+);
+
+const SpecialDayCard: React.FC<{
+  day: SpecialDraft;
+  /** True while its prices are the ones shown below. */
+  active: boolean;
+  onChange: (patch: Partial<SpecialDraft>) => void;
+  onPrices: () => void;
+  onRemove: () => void;
+}> = ({ day, active, onChange, onPrices, onRemove }) => {
+  const past = day.repeat === 'date' && isDay(day.from) && (day.to || day.from) < todayPkt();
+  const priced = [...Object.values(day.vehicles), ...Object.values(day.cityToCity)].filter(Boolean).length;
+  return (
+    <div className={`fz-rule fz-special ${active ? 'fz-rule-own' : ''}`}>
+      <div className="fz-special-top">
+        <input
+          className="fz-special-name" value={day.name} maxLength={40} aria-label="Name of the special day"
+          placeholder={describeDates(day) || 'Name, e.g. Eid'} onChange={e => onChange({ name: e.target.value })}
+        />
+        <button className="fz-icon-btn" title="Remove this special day" aria-label={`Remove ${specialName(day)}`} onClick={onRemove}>
+          <Trash2 size={15} />
+        </button>
+      </div>
+      <div className="fz-special-kind" role="radiogroup" aria-label="When it applies">
+        {([['weekly', 'Every week'], ['date', 'On a date']] as const).map(([key, label]) => (
+          <button key={key} type="button" role="radio" aria-checked={day.repeat === key}
+            className={`fz-pill ${day.repeat === key ? 'fz-pill-on' : ''}`} onClick={() => onChange({ repeat: key })}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {day.repeat === 'weekly' ? (
+        <div className="fz-weekdays" role="group" aria-label="Weekdays">
+          {WEEKDAYS.map(w => {
+            const on = day.weekdays.includes(w.day);
+            return (
+              <button key={w.day} type="button" aria-pressed={on} aria-label={w.label} className={`fz-pill ${on ? 'fz-pill-on' : ''}`}
+                onClick={() => onChange({ weekdays: on ? day.weekdays.filter(d => d !== w.day) : [...day.weekdays, w.day] })}>
+                {w.short}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="fz-rule-fields fz-special-dates">
+          <DateField label="Date" value={day.from}
+            // Moving the first day past the last one makes it a single date again.
+            onChange={from => onChange({ from, ...(day.to && day.to < from ? { to: '' } : {}) })} />
+          <DateField label="Last day (optional)" value={day.to === day.from ? '' : day.to} min={day.from || undefined}
+            onChange={to => onChange({ to })} />
+        </div>
+      )}
+      <div className="fz-examples fz-special-foot">
+        <span className="fz-example">
+          <strong>{describeDates(day) || 'No day chosen yet'}</strong>
+          {past && <em className="fz-past"> · over</em>}
+          {' · '}{priced ? `${priced} special ${priced === 1 ? 'price' : 'prices'}` : 'no prices yet'}
+        </span>
+        <button className="fz-link-btn" onClick={onPrices}>{active ? 'Prices shown below' : 'Set prices'}</button>
+      </div>
+    </div>
+  );
+};
+
 /* ─── Apply-to dialog ──────────────────────────────────────────────────────── */
 
 const ApplyDialog: React.FC<{
@@ -448,7 +582,7 @@ const ApplyDialog: React.FC<{
     if (next.has(id)) next.delete(id); else next.add(id);
     return next;
   });
-  const shown = DISTRICTS.filter(d => d.id !== source && d.name.toLowerCase().includes(q.toLowerCase()));
+  const shown = DISTRICTS.filter(d => d.id !== source && findDistrict(d, q).found);
 
   return (
     <div className="fz-modal-backdrop" onClick={onCancel}>
@@ -461,7 +595,7 @@ const ApplyDialog: React.FC<{
           The chosen districts get exactly the prices shown for <strong>{zoneName(source)}</strong>,
           replacing whatever they have now.
         </p>
-        <div className="fz-search"><Search size={15} /><input placeholder="Search districts" value={q} onChange={e => setQ(e.target.value)} /></div>
+        <div className="fz-search"><Search size={15} /><input placeholder="Search city or district" value={q} onChange={e => setQ(e.target.value)} /></div>
         <div className="fz-modal-list">
           {PROVINCES.map(p => {
             const inP = shown.filter(d => d.province === p);
@@ -514,7 +648,7 @@ export const Fares: React.FC = () => {
   const [showApply, setShowApply] = useState(false);
   const [search, setSearch] = useState('');
   const [copyFrom, setCopyFrom] = useState('');
-  const [band, setBand] = useState<FareBand>('day');
+  const [tab, setTab] = useState<PriceTab>('day');
   const [toast, setToast] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   const showToast = (type: 'success' | 'error', msg: string) => {
@@ -548,6 +682,9 @@ export const Fares: React.FC = () => {
   const isNational = selected === NATIONAL_ZONE;
   const national = useMemo(() => toDraft(zones[NATIONAL_ZONE]), [zones]);
   const issues = problems(draft);
+  // A special day that was removed, or belongs to another zone, has no tab here.
+  const special = specialOf(draft, tab);
+  const band: PriceTab = tab.startsWith('special:') && !special ? 'day' : tab;
 
   const edit = (fn: (d: Draft) => Draft) => { setDraft(d => fn(d)); setDirty(true); };
 
@@ -604,6 +741,16 @@ export const Fares: React.FC = () => {
         for (const v of VEHICLE_TYPES) to.vehicles[v.key] ??= nat.vehicles[v.key];
         for (const c of CITY_TYPES) to.cityToCity[c.key] ??= nat.cityToCity[c.key];
       }
+      // National's special days reach every district anyway; copied into
+      // national itself, a district's days would otherwise replace them.
+      if (isNational) {
+        for (const n of national.specialDays) {
+          const same = from.specialDays.find(s => datesCover(s, n) && datesCover(n, s));
+          if (!same) { from.specialDays.push(n); continue; }
+          for (const v of VEHICLE_TYPES) same.vehicles[v.key] ??= n.vehicles[v.key];
+          for (const c of CITY_TYPES) same.cityToCity[c.key] ??= n.cityToCity[c.key];
+        }
+      }
       from.hours ??= national.hours;
       from.commission ||= national.commission;
       from.ctcCommission ||= national.ctcCommission;
@@ -638,6 +785,19 @@ export const Fares: React.FC = () => {
     }
   };
 
+  /** Adds a special day — an empty one, or this district's own version of a national one — and shows its prices. */
+  const addSpecial = (from?: SpecialDraft) => {
+    const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const copy = (m: Record<string, FareRule | null>) =>
+      Object.fromEntries(Object.entries(m).map(([k, r]) => [k, r && copyRule(r)]));
+    const day: SpecialDraft = from
+      ? { ...from, id, vehicles: copy(from.vehicles), cityToCity: copy(from.cityToCity) }
+      : { id, name: '', repeat: 'weekly', weekdays: [], from: '', to: '', ...toRuleSet(undefined) };
+    edit(d => ({ ...d, specialDays: [...d.specialDays, day] }));
+    setTab(specialTab(id));
+  };
+  const nationalSpecials = isNational ? [] : national.specialDays;
+
   /** How a rule of the shown band behaves while it has no price of its own. */
   const follow = (group: Group, key: string) => {
     const dayOwn = draft[group][key] ?? (isNational ? null : national[group][key]);
@@ -649,6 +809,15 @@ export const Fares: React.FC = () => {
         noneText: isNational ? 'Not set — the app shows no fare for this type' : 'No price',
       };
     }
+    if (band !== 'night' && band !== 'peak') {
+      const natSpecial = nationalSpecials.find(n => special && datesCover(n, special) && n[group][key])?.[group][key];
+      return {
+        inherited: natSpecial ?? dayOwn,
+        canFollow: true,
+        followLabel: natSpecial ? 'Uses national special price' : 'Usual price',
+        noneText: 'Same as the usual price',
+      };
+    }
     const natBand = isNational ? null : national[band][group][key];
     return {
       inherited: natBand ?? dayOwn,
@@ -658,12 +827,12 @@ export const Fares: React.FC = () => {
     };
   };
   const shownRules = rulesOf(draft, band);
-  const bandMeta = BANDS.find(b => b.key === band)!;
+  const bandMeta = BANDS.find(b => b.key === band);
   const effectiveHours = draft.hours ?? (isNational ? null : national.hours);
 
   const customCount = Object.keys(zones).filter(id => id !== NATIONAL_ZONE).length;
-  const listed = DISTRICTS.filter(d =>
-    !search.trim() || d.name.toLowerCase().includes(search.toLowerCase()) || d.province.toLowerCase().includes(search.toLowerCase()));
+  const listed = DISTRICTS.map(d => ({ ...d, ...findDistrict(d, search) })).filter(d => d.found);
+  const placesHere = PLACES_IN.get(selected) ?? [];
 
   return (
     <div className="fz-page">
@@ -676,10 +845,10 @@ export const Fares: React.FC = () => {
 
       <div className="fz-top">
         <div>
-          <h1>District fares</h1>
+          <h1>Fares</h1>
           <p>
             Every ride is priced by the district it starts in. Set the national fare once; give a district its
-            own price only where it should differ. {customCount} of {DISTRICTS.length} districts have their own prices.
+            own price only where it should differ. Search for any city to find its district. {customCount} of {DISTRICTS.length} districts have their own prices.
           </p>
         </div>
         <button className="fz-btn" onClick={() => { void load(); }} disabled={loading}>
@@ -695,8 +864,9 @@ export const Fares: React.FC = () => {
             <span className="fz-zone-name">National</span>
             <span className="fz-zone-tag">all districts</span>
           </button>
-          <div className="fz-search"><Search size={15} /><input placeholder="Search districts" value={search} onChange={e => setSearch(e.target.value)} /></div>
+          <div className="fz-search"><Search size={15} /><input placeholder="Search city or district" value={search} onChange={e => setSearch(e.target.value)} /></div>
           <div className="fz-list-scroll">
+            {!listed.length && <p className="fz-list-none">No city or district matches.</p>}
             {PROVINCES.map(p => {
               const inP = listed.filter(d => d.province === p);
               if (!inP.length) return null;
@@ -706,7 +876,14 @@ export const Fares: React.FC = () => {
                   {inP.map(d => (
                     <button key={d.id} className={`fz-zone ${selected === d.id ? 'fz-zone-active' : ''}`} onClick={() => open(d.id)}>
                       <MapPin size={14} />
-                      <span className="fz-zone-name">{d.name}</span>
+                      <span className="fz-zone-name">
+                        {d.name}
+                        {d.places.length > 0 && (
+                          <small className="fz-zone-places">
+                            {d.places.slice(0, 3).join(', ')}{d.places.length > 3 ? ` +${d.places.length - 3}` : ''}
+                          </small>
+                        )}
+                      </span>
                       {zones[d.id] && <span className="fz-zone-tag fz-zone-custom">Custom</span>}
                     </button>
                   ))}
@@ -731,6 +908,12 @@ export const Fares: React.FC = () => {
                       : `${DISTRICTS.find(d => d.id === selected)?.province ?? ''} · ${selected} · ` +
                         (zones[selected] ? 'has its own prices' : 'uses the national prices')}
                   </p>
+                  {placesHere.length > 0 && (
+                    <details className="fz-places">
+                      <summary>Also covers {placesHere.length} {placesHere.length === 1 ? 'city or tehsil' : 'cities and tehsils'}</summary>
+                      {placesHere.join(', ')}
+                    </details>
+                  )}
                 </div>
                 <div className="fz-actions">
                   <select className="fz-select" value={copyFrom} onChange={e => doCopyFrom(e.target.value)}>
@@ -778,6 +961,42 @@ export const Fares: React.FC = () => {
                 onChange={h => edit(d => ({ ...d, hours: h }))}
               />
 
+              <h3 className="fz-section">Special days</h3>
+              <p className="fz-section-note">
+                Different prices every week on a chosen weekday, or on a date such as Eid. A special price applies the
+                whole day, midnight to midnight Pakistan time, instead of the day, night and peak prices. Types without
+                one keep their usual price. If a date falls on a special weekday, the date wins.
+              </p>
+              {nationalSpecials.length > 0 && (
+                <ul className="fz-nat-specials">
+                  {nationalSpecials.map(n => (
+                    <li key={n.id}>
+                      <CalendarDays size={14} />
+                      <span><strong>{specialName(n)}</strong>{n.name.trim() ? ` · ${describeDates(n)}` : ''} · national, applies here too</span>
+                      {!draft.specialDays.some(s => datesOverlap(s, n)) && (
+                        <button className="fz-link-btn" onClick={() => addSpecial(n)}>Set own prices</button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <div className="fz-rules">
+                {draft.specialDays.map(s => (
+                  <SpecialDayCard
+                    key={s.id}
+                    day={s}
+                    active={band === specialTab(s.id)}
+                    onChange={patch => edit(d => ({ ...d, specialDays: d.specialDays.map(x => (x.id === s.id ? { ...x, ...patch } : x)) }))}
+                    onPrices={() => setTab(specialTab(s.id))}
+                    onRemove={() => edit(d => ({ ...d, specialDays: d.specialDays.filter(x => x.id !== s.id) }))}
+                  />
+                ))}
+              </div>
+              <button className="fz-btn fz-special-add" onClick={() => addSpecial()}>
+                <Plus size={14} /> Add special day
+              </button>
+
+              <h3 className="fz-section">Prices</h3>
               <div className="fz-bands" role="tablist">
                 {BANDS.map(b => (
                   <button
@@ -785,15 +1004,28 @@ export const Fares: React.FC = () => {
                     role="tab"
                     aria-selected={band === b.key}
                     className={`fz-band ${band === b.key ? 'fz-band-active' : ''}`}
-                    onClick={() => setBand(b.key)}
+                    onClick={() => setTab(b.key)}
                   >
                     {b.label}
                   </button>
                 ))}
+                {draft.specialDays.map(s => (
+                  <button
+                    key={s.id}
+                    role="tab"
+                    aria-selected={band === specialTab(s.id)}
+                    className={`fz-band ${band === specialTab(s.id) ? 'fz-band-active' : ''}`}
+                    onClick={() => setTab(specialTab(s.id))}
+                  >
+                    <CalendarDays size={13} /> {specialName(s)}
+                  </button>
+                ))}
               </div>
               <p className="fz-section-note">
-                {bandMeta.label} prices — {bandMeta.hint}.
-                {band !== 'day' && !effectiveHours && ' No hours are set yet, so these prices are never used.'}
+                {special
+                  ? `${specialName(special)} prices — all day${describeDates(special) ? `, ${describeDates(special).replace(/^Every/, 'every')}` : ' on the days you choose above'}. Turn on a price only for the types that should cost differently.`
+                  : `${bandMeta?.label} prices — ${bandMeta?.hint}.`}
+                {(band === 'night' || band === 'peak') && !effectiveHours && ' No hours are set yet, so these prices are never used.'}
               </p>
 
               <h3 className="fz-section">In-city vehicles</h3>

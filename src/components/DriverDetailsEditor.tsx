@@ -4,10 +4,13 @@ import {
   driverDetailsOf, saveDriverDetails, SEAT_RANGE,
   type DriverAccountSource, type DriverDetails, type DriverDetailsChanges,
 } from '../utils/driverDetailsSchema';
+import { CitySelect } from './CityGenderFields';
+import { cityFields, saveCity, type CitySource } from '../utils/cityGender';
+import { useCan } from '../utils/adminAuthContext';
 import { getVehicleType, VEHICLE_TYPE_LABEL, type DriverApplicationFields } from '../utils/driverSchema';
 
 /**
- * Lets an admin correct a driver's name, phone, CNIC, vehicle and ownership
+ * Lets an admin correct a driver's name, phone, CNIC, city, vehicle and ownership
  * details (schema §3.1, §3.2). `onSaved` gets what was written to each
  * document so the page can update without a reload.
  */
@@ -15,11 +18,15 @@ export const DriverDetailsEditor: React.FC<{
   uid: string;
   appId: string;
   app: DriverApplicationFields;
-  account: DriverAccountSource | null;
+  account: (DriverAccountSource & CitySource) | null;
   onClose: () => void;
   onSaved: (changes: DriverDetailsChanges) => void;
 }> = ({ uid, appId, app, account, onClose, onSaved }) => {
   const [form, setForm] = useState<DriverDetails>(() => driverDetailsOf(app, account));
+  // The rules let the Users area change an account's city, but not the Drivers area.
+  const canSetCity = useCan()('users') && account !== null;
+  const hadCity = account?.cityId && cityFields(account.cityId) ? account.cityId : '';
+  const [cityId, setCityId] = useState(hadCity);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const vehicleType = getVehicleType(app);
@@ -40,11 +47,20 @@ export const DriverDetailsEditor: React.FC<{
   const save = async () => {
     setSaving(true);
     setError(null);
-    try {
-      const changes = await saveDriverDetails({ uid, appId, app, account, form });
+    let changes: DriverDetailsChanges = { account: {}, application: {} };
+    const report = () => {
       if (Object.keys(changes.account).length || Object.keys(changes.application).length) onSaved(changes);
+    };
+    try {
+      changes = await saveDriverDetails({ uid, appId, app, account, form });
+      if (canSetCity && cityId && cityId !== hadCity) {
+        changes = { ...changes, account: { ...changes.account, ...await saveCity(uid, cityId) } };
+      }
+      report();
       onClose();
     } catch (e) {
+      // The details may have saved before the city was refused.
+      report();
       setError(e instanceof Error ? e.message : 'Could not save the details.');
     } finally {
       setSaving(false);
@@ -83,6 +99,13 @@ export const DriverDetailsEditor: React.FC<{
                 <input className="form-input" inputMode="numeric" placeholder="13 digits" maxLength={15} {...field('cnic')} />
               </div>
             </div>
+            {canSetCity && (
+              <>
+                <label className="nt-label ue-gap" htmlFor="de-city">City</label>
+                <CitySelect id="de-city" cityId={cityId} disabled={saving} unlistedCity={account?.city}
+                  onCity={id => { setError(null); setCityId(id); }} />
+              </>
+            )}
             <p className="nt-hint">{account ? 'Saved on the account and on the application.' : 'There is no account document, so only the application is updated.'}</p>
           </section>
 

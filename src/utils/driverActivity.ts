@@ -3,7 +3,7 @@
 //   • online  — RTDB `drivers_online/{uid}`, published every 30 s while the
 //               driver is online. Since app 3.8.0 drivers go online by
 //               themselves when they open the driver side (they can still
-//               switch off). The app keeps counting a driver for 30 minutes
+//               switch off). The app keeps counting a driver for 24 hours
 //               after their last update (so they still get nearby requests
 //               after closing the app), and so does this.
 //   • on ride — RTDB `rides/{rideId}` with a driver and status `inprogress`
@@ -18,8 +18,8 @@ import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db, rtdb } from '../firebase';
 import { toMs } from './firebaseValues';
 
-/** Matches the app's ONLINE_AFTER_CLOSE_MS. */
-export const ONLINE_WINDOW_MS = 30 * 60 * 1000;
+/** Matches the app's ONLINE_AFTER_CLOSE_MS (constants/driverPresence.ts) — change them together. */
+export const ONLINE_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export interface OnlinePresence {
   updatedAt: number;
@@ -53,7 +53,7 @@ export const LIVE_RIDE_STATUS_LABEL: Record<string, string> = {
 };
 
 export interface DriverActivity {
-  /** Drivers whose last presence update is inside the 30-minute window. */
+  /** Drivers whose last presence update is inside the 24-hour window. */
   online: Map<string, OnlinePresence>;
   onRide: Map<string, LiveRide>;
   loading: boolean;

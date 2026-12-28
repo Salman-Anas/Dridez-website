@@ -1,5 +1,5 @@
 /**
- * District-wise fares — the portal's half of the app's constants/fares.ts.
+ * Fares, national and by district — the portal's half of the app's constants/fares.ts.
  * The full contract is in the app repo's schema.md (`fareZones`).
  *
  *   fareZones/national        the common fare for the whole country
@@ -25,6 +25,17 @@
  * time. Peak wins over night. In a band a type costs the district's band
  * price, else national's band price, else its ordinary (day) price; a
  * district without hours uses national's. Mirrors the app's fareBand().
+ *
+ * Since 2026-12-28 a document may also hold `specialDays`, a list of
+ * { id, name, repeat: "weekly" | "date", weekdays, from, to, vehicles,
+ * cityToCity }: every week on some weekdays (0 = Sunday), or on a date or a
+ * run of dates ("2027-03-20"). A type with a special price costs that all day,
+ * midnight to midnight Pakistan time, whatever the hour; the others keep their
+ * usual day, night and peak prices. A date wins over a weekday, and for the
+ * same kind of day a district's price wins over national's. Mirrors the app's
+ * specialRule().
+ *
+ * Shared with the Admin-App (src/lib/fareZones.ts); keep them equal.
  */
 
 import { DISTRICT_LIST } from '../data/districts';
@@ -59,6 +70,20 @@ export interface FareBandDoc {
   cityToCity?: Record<string, FareRule>;
 }
 
+/** A special day as stored. Weekly days use `weekdays`, dates use `from` and `to`. */
+export interface SpecialDay extends FareBandDoc {
+  id: string;
+  name: string;
+  repeat: 'weekly' | 'date';
+  /** 0 = Sunday … 6 = Saturday, as Date.getDay(). */
+  weekdays: number[];
+  /** First and last day, "YYYY-MM-DD"; the same for a single date. */
+  from: string;
+  to: string;
+}
+/** Which days a special day falls on, without its prices. */
+export type SpecialDates = Pick<SpecialDay, 'repeat' | 'weekdays' | 'from' | 'to'>;
+
 export interface FareZoneDoc {
   name?: string;
   province?: string;
@@ -66,6 +91,7 @@ export interface FareZoneDoc {
   cityToCity?: Record<string, FareRule>;
   night?: FareBandDoc;
   peak?: FareBandDoc;
+  specialDays?: SpecialDay[] | null;
   hours?: FareHours | null;
   /** National only: fractions of the full-car fare for 1, 2 and 3 seats. */
   seatShare?: Record<string, number> | null;
@@ -191,6 +217,76 @@ export function cleanHours(h: unknown): FareHours | null {
   if (!night && !peaks.length) return null;
   return { nightFrom: night ? String(o.nightFrom) : '', nightTo: night ? String(o.nightTo) : '', peaks };
 }
+
+/* ─── Special days ─────────────────────────────────────────────────────────── */
+
+/** In the order a week is read here, Monday first. */
+export const WEEKDAYS: { day: number; short: string; label: string }[] = [
+  { day: 1, short: 'Mon', label: 'Monday' },
+  { day: 2, short: 'Tue', label: 'Tuesday' },
+  { day: 3, short: 'Wed', label: 'Wednesday' },
+  { day: 4, short: 'Thu', label: 'Thursday' },
+  { day: 5, short: 'Fri', label: 'Friday' },
+  { day: 6, short: 'Sat', label: 'Saturday' },
+  { day: 0, short: 'Sun', label: 'Sunday' },
+];
+
+/** True for a real calendar date written "YYYY-MM-DD". */
+export const isDay = (v: unknown): v is string => {
+  if (typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(v + 'T00:00:00Z');
+  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === v;
+};
+
+/** Today's date in Pakistan, whatever this computer is set to. */
+export const todayPkt = (now: number = Date.now()): string =>
+  new Date(now + 5 * 60 * 60 * 1000).toISOString().slice(0, 10);
+
+/** The stored special days that fall on some day at least, tidied up. */
+export function cleanSpecialDays(raw: unknown): SpecialDay[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap((o: Record<string, unknown> | null, i): SpecialDay[] => {
+    if (!o || typeof o !== 'object') return [];
+    const rest = {
+      id: typeof o.id === 'string' && o.id ? o.id : `day${i}`,
+      name: typeof o.name === 'string' ? o.name : '',
+      vehicles: (o.vehicles ?? {}) as Record<string, FareRule>,
+      cityToCity: (o.cityToCity ?? {}) as Record<string, FareRule>,
+    };
+    if (o.repeat === 'weekly') {
+      const weekdays = WEEKDAYS.map(w => w.day).filter(d => Array.isArray(o.weekdays) && o.weekdays.includes(d));
+      return weekdays.length ? [{ ...rest, repeat: 'weekly', weekdays, from: '', to: '' }] : [];
+    }
+    if (o.repeat !== 'date' || !isDay(o.from)) return [];
+    const to = isDay(o.to) && o.to >= o.from ? o.to : o.from;
+    return [{ ...rest, repeat: 'date', weekdays: [], from: o.from, to }];
+  });
+}
+
+/** "Every Friday", "20 Mar 2027", "20 Mar 2027 – 22 Mar 2027", or '' while no day is chosen. */
+export function describeDates(s: SpecialDates): string {
+  if (s.repeat === 'weekly') {
+    if (s.weekdays.length === 7) return 'Every day';
+    const names = WEEKDAYS.filter(w => s.weekdays.includes(w.day)).map(w => w.label);
+    return names.length ? 'Every ' + names.join(', ').replace(/, ([^,]*)$/, ' and $1') : '';
+  }
+  const show = (d: string) => new Date(d + 'T00:00:00Z')
+    .toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  if (!isDay(s.from)) return '';
+  return !isDay(s.to) || s.to === s.from ? show(s.from) : `${show(s.from)} – ${show(s.to)}`;
+}
+
+/** Whether two special days of the same kind share a day. (A date and a weekday never clash: the date wins.) */
+export const datesOverlap = (a: SpecialDates, b: SpecialDates): boolean =>
+  a.repeat === b.repeat && (a.repeat === 'weekly'
+    ? a.weekdays.some(d => b.weekdays.includes(d))
+    : isDay(a.from) && isDay(b.from) && a.from <= (b.to || b.from) && b.from <= (a.to || a.from));
+
+/** Whether `outer` falls on every day `inner` does. */
+export const datesCover = (outer: SpecialDates, inner: SpecialDates): boolean =>
+  outer.repeat === inner.repeat && (outer.repeat === 'weekly'
+    ? inner.weekdays.length > 0 && inner.weekdays.every(d => outer.weekdays.includes(d))
+    : isDay(inner.from) && outer.from <= inner.from && (inner.to || inner.from) <= outer.to);
 
 export const emptyHours = (): FareHours => ({ nightFrom: '22:00', nightTo: '06:00', peaks: [] });
 

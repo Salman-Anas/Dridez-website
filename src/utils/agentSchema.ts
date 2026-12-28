@@ -2,9 +2,10 @@
 // People who bring passengers and drivers to Dridez. An agent has one of two
 // kinds of patch:
 //
-//   district — a whole district (the District Fares list) or one tehsil in it
+//   district — a whole district (the Fares page's list) or one tehsil in it
 //              (data/tehsils.ts, since 2026-12-18). Every account whose city
-//              is in that area counts for them. No code.
+//              is in that area counts for them, which includes the cities
+//              inside a tehsil (data/cities.ts, since 2026-12-28). No code.
 //   code     — a referral code. Only accounts that typed the code, at sign-up
 //              or on their first driver application, count for them.
 //
@@ -32,6 +33,7 @@ import {
 import { db } from '../firebase';
 import { DISTRICT_LIST } from '../data/districts';
 import { TEHSIL_LIST } from '../data/tehsils';
+import { CITY_LIST } from '../data/cities';
 import { toMs } from './firebaseValues';
 
 export type AgentKind = 'district' | 'code';
@@ -99,31 +101,56 @@ export const CODE_RULE = /^[A-Z0-9]{3,16}$/;
 /** DRZ + digits: a passenger's own promo code, never an agent's. */
 export const PROMO_RULE = /^DRZ[0-9]/;
 
-/** A district or tehsil anyone can be assigned, by id. */
-export interface Area { id: string; name: string; province: string; districtId: string; tehsil: boolean }
+/**
+ * A place from the app's city list, by id: a district, a tehsil, or a city.
+ * Agents are given districts and tehsils; a user's city can be any of them.
+ */
+export interface Area {
+  id: string;
+  name: string;
+  province: string;
+  districtId: string;
+  tehsil: boolean;
+  /** Cities only: the tehsil it's in, when the list knows it. */
+  tehsilId?: string;
+}
 
 const DISTRICT_BY_ID = new Map(DISTRICT_LIST.map(d => [d.id, d]));
+const TEHSIL_BY_ID = new Map(TEHSIL_LIST.map(t => [t.id, t]));
+const CITY_BY_ID = new Map(CITY_LIST.map(c => [c.id, c]));
 
 export const areaById = (id: string): Area | null => {
   const d = DISTRICT_BY_ID.get(id);
   if (d) return { ...d, districtId: d.id, tehsil: false };
-  const t = TEHSIL_LIST.find(x => x.id === id);
-  const parent = t && DISTRICT_BY_ID.get(t.districtId);
-  return t && parent ? { id: t.id, name: t.name, province: parent.province, districtId: parent.id, tehsil: true } : null;
+  const t = TEHSIL_BY_ID.get(id);
+  const c = t ? undefined : CITY_BY_ID.get(id);
+  const place = t ?? c;
+  const parent = place && DISTRICT_BY_ID.get(place.districtId);
+  if (!place || !parent) return null;
+  return {
+    id: place.id, name: place.name, province: parent.province, districtId: parent.id,
+    tehsil: !!t, ...(c?.tehsilId ? { tehsilId: c.tehsilId } : {}),
+  };
 };
 
-/** Districts by province, each with its tehsils — for pickers. */
-export const AREA_GROUPS: { province: string; districts: { district: Area; tehsils: Area[] }[] }[] = (() => {
+/** Districts by province, each with its tehsils and its cities — for pickers. */
+export const AREA_GROUPS: { province: string; districts: { district: Area; tehsils: Area[]; cities: Area[] }[] }[] = (() => {
   const tehsilsOf = new Map<string, Area[]>();
+  const citiesOf = new Map<string, Area[]>();
+  for (const c of CITY_LIST) {
+    const a = areaById(c.id);
+    if (a) citiesOf.set(c.districtId, [...(citiesOf.get(c.districtId) ?? []), a]);
+  }
   for (const t of TEHSIL_LIST) {
     const a = areaById(t.id);
     if (a) tehsilsOf.set(t.districtId, [...(tehsilsOf.get(t.districtId) ?? []), a]);
   }
-  const byProvince = new Map<string, { district: Area; tehsils: Area[] }[]>();
+  const byProvince = new Map<string, { district: Area; tehsils: Area[]; cities: Area[] }[]>();
   for (const d of [...DISTRICT_LIST].sort((a, b) => a.name.localeCompare(b.name))) {
     byProvince.set(d.province, [...(byProvince.get(d.province) ?? []), {
       district: { ...d, districtId: d.id, tehsil: false },
       tehsils: (tehsilsOf.get(d.id) ?? []).sort((a, b) => a.name.localeCompare(b.name)),
+      cities: (citiesOf.get(d.id) ?? []).sort((a, b) => a.name.localeCompare(b.name)),
     }]);
   }
   return [...byProvince].sort(([a], [b]) => a.localeCompare(b)).map(([province, districts]) => ({ province, districts }));
@@ -173,7 +200,7 @@ export const saveAgent = async (
   let districtId = '', district = '', province = '', parentDistrictId = '', code = '';
   if (input.kind === 'district') {
     const area = areaById(input.districtId);
-    if (!area) throw new Error('Choose the district or tehsil this agent covers.');
+    if (!area || (area.id !== area.districtId && !area.tehsil)) throw new Error('Choose the district or tehsil this agent covers.');
     const owner = others.find(a => a.id !== agent?.id && a.kind === 'district' && a.districtId === area.id);
     if (owner) throw new Error(`${area.name} already belongs to ${owner.name}. Change or delete that agent first.`);
     ({ id: districtId, name: district, province, districtId: parentDistrictId } = area);
@@ -293,7 +320,10 @@ export const peopleByAgent = (people: Person[], agents: Agent[]): Map<string, Pe
   const out = new Map<string, Person[]>(agents.map(a => [a.id, []]));
   for (const p of people) {
     const agent = codeAgents.get(p.agentId) ?? byCode.get(p.referralCode)
-      ?? byArea.get(p.cityId) ?? byArea.get(p.cityDistrictId);
+      ?? byArea.get(p.cityId)
+      // A city inside a tehsil belongs to the tehsil's agent before the district's.
+      ?? byArea.get(areaById(p.cityId)?.tehsilId ?? '')
+      ?? byArea.get(p.cityDistrictId);
     if (agent) out.get(agent.id)!.push(p);
   }
   return out;
