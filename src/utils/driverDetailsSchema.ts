@@ -132,7 +132,8 @@ const problemWith = (f: DriverDetails, had: DriverDetails, vehicleType: string):
     }
   }
   if (f.ownership === 'driver') {
-    if (!f.ownerName) return "Enter the owner's name.";
+    // The app stopped asking the owner's name on 2026-12-31: the CNIC is enough.
+    if (!f.ownerName && had.ownerName) return "The owner's name can't be left empty.";
     if (!CNIC_RULE.test(f.ownerCnic)) return "The owner's CNIC must be 13 digits.";
   }
   return null;

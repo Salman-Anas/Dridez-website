@@ -732,13 +732,14 @@ const DriverDrawer: React.FC<{
                   </div>
                   {ownership === 'driver' && (
                     <div className="modal-details-grid">
-                      <Detail icon={<UserCheck size={11} />} label="Owner Name (as on ID card)" value={ownerName} />
+                      <Detail icon={<UserCheck size={11} />} label="Owner Name (as on ID card)" value={ownerName || 'Not asked'} />
                       <Detail icon={<CreditCard size={11} />} label="Owner CNIC" value={formatCnic(ownerCnic)} mono />
                     </div>
                   )}
-                  {ownership === 'driver' && (!ownerName || !ownerCnic) && (
+                  {/* No name is normal: the app asks only the CNIC since 2026-12-31. */}
+                  {ownership === 'driver' && !ownerCnic && (
                     <p className="verify-hint dv-mismatch">
-                      <AlertTriangle size={12} /> The owner's {!ownerName && !ownerCnic ? 'name and CNIC are' : !ownerName ? 'name is' : 'CNIC is'} missing.
+                      <AlertTriangle size={12} /> The owner's CNIC is missing.
                     </p>
                   )}
                   {ownerCnic && ownerCnic.length !== 13 && (
