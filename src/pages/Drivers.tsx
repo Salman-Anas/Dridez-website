@@ -24,7 +24,9 @@ import {
   VEHICLE_FILTERS, matchesVehicleFilter, getServedCabtypes, vehicleTierLabel,
   cabtypeLabel, isBookableCabtype, formatPKR,
 } from '../utils/rideTaxonomy';
-import { useAdminLabel, useCan } from '../utils/adminAuthContext';
+import { useAdminLabel, useCan, useIsAdmin } from '../utils/adminAuthContext';
+import { MAX_VEHICLE_PHOTOS, type PhotoSlot } from '../utils/driverPhotos';
+import { PhotoChange } from '../components/PhotoChange';
 import { NotifyComposer, type ContactKind } from '../components/NotifyComposer';
 import { DriverDetailsEditor } from '../components/DriverDetailsEditor';
 import { CityFilter } from '../components/CityFilter';
@@ -370,7 +372,11 @@ const DriverDrawer: React.FC<{
   onNotify: (uid: string) => void;
   /** Opens the editor; `applyToAccount` updates the account this drawer loaded. */
   onEdit: (account: UserAccount | null, applyToAccount: (changes: DriverDetailsChanges['account']) => void) => void;
-}> = ({ driver, presence, liveRide, onClose, onDecide, onNotify, onEdit }) => {
+  /** A picture was changed; the new values are already saved. */
+  onPhotoChanged: (patch: Partial<DriverApplicationFields>) => void;
+}> = ({ driver, presence, liveRide, onClose, onDecide, onNotify, onEdit, onPhotoChanged }) => {
+  // Only full admins: the storage rules refuse an employee's upload here.
+  const canChangePhotos = useIsAdmin();
   const canMessage = useCan()('chats');
   const [rides, setRides] = useState<RideRecord[]>([]);
   const [ratings, setRatings] = useState<RatingRecord[]>([]);
@@ -403,9 +409,22 @@ const DriverDrawer: React.FC<{
   const ownerIsApplicant = ownership === 'driver' && ownerCnic !== '' && ownerCnic === applicantCnic;
   const cnicImg = getCnicImg(driver);
   const vehicleImages = getVehicleImages(driver);
+  /** The app's slots, plus any more an older application has. */
+  const vehicleSlots = vehicleImages.length === 0 ? 1
+    : Math.max(vehicleImages.length, canChangePhotos ? MAX_VEHICLE_PHOTOS : 1);
   const hasDocs = getDocumentCount(driver) > 0;
   const updateKind = getUpdateKind(driver);
   const licenceExpiry = getLicenceExpiry(driver);
+  /** One picture, with "Replace" under it for admins. */
+  const picture = (slot: PhotoSlot, label: string, src?: string, removable = false) => (
+    <div className="dv-photo-cell" key={typeof slot === 'object' ? slot.vehicle : slot}>
+      <DocThumb key={src} src={src} label={label} onOpen={setLightbox} />
+      {canChangePhotos && (
+        <PhotoChange uid={uid} appId={driver.id} slot={slot} label={label} src={src}
+          removable={removable} onChanged={onPhotoChanged} />
+      )}
+    </div>
+  );
   const changedTag = <span className="dv-changed-tag"><RefreshCw size={10} /> Changed</span>;
 
   useEffect(() => {
@@ -673,8 +692,8 @@ const DriverDrawer: React.FC<{
             <div className={`dv-doc-block${updateKind === 'license' ? ' dv-changed' : ''}`}>
               <h4 className="dv-doc-group">Driving Licence {updateKind === 'license' && changedTag}</h4>
               <div className="dv-photo-row">
-                <DocThumb src={licenceImg} label="Licence — Front" onOpen={setLightbox} />
-                <DocThumb src={licenceBackImg} label="Licence — Back" onOpen={setLightbox} />
+                {picture('licenseImg', 'Licence — Front', licenceImg)}
+                {picture('licenseBackImg', 'Licence — Back', licenceBackImg)}
                 {cnicImg && <DocThumb src={cnicImg} label="CNIC" onOpen={setLightbox} />}
               </div>
               <div className={`dv-expiry dv-expiry-${licenceExpiry.state}`}>
@@ -711,12 +730,21 @@ const DriverDrawer: React.FC<{
             <div className={`dv-doc-block${updateKind === 'vehicle' ? ' dv-changed' : ''}`}>
               <h4 className="dv-doc-group"><Images size={12} /> Vehicle Photos ({vehicleImages.length}) {updateKind === 'vehicle' && changedTag}</h4>
               <div className="dv-photo-row">
-                {vehicleImages.length === 0
-                  ? <DocThumb label="Vehicle photo" onOpen={setLightbox} />
-                  : vehicleImages.map((src, i) => (
-                      <DocThumb key={src} src={src} label={`Vehicle ${i + 1} of ${vehicleImages.length}`} onOpen={setLightbox} />
-                    ))}
+                {Array.from({ length: vehicleSlots }, (_, i) => picture(
+                  { vehicle: i },
+                  i === 0 ? 'Number plate photo (required)' : `Extra photo${i > 1 ? ` ${i}` : ''} (optional)`,
+                  vehicleImages[i],
+                  i > 0,
+                ))}
               </div>
+              <p className="verify-hint">
+                <Info size={12} />
+                <span>
+                  The registration number must be readable in the first photo
+                  {driver.carPlate ? <> and match <strong className="mono">{driver.carPlate}</strong></> : null}.
+                  Passengers see that photo too.
+                </span>
+              </p>
 
               <h4 className="dv-doc-group"><KeyRound size={12} /> Vehicle Ownership</h4>
               {ownership === null ? (
@@ -757,7 +785,7 @@ const DriverDrawer: React.FC<{
 
               <h4 className="dv-doc-group">Registration / Ownership Proof</h4>
               <div className="dv-photo-row">
-                <DocThumb src={registrationImg} label="Registration Proof" onOpen={setLightbox} />
+                {picture('registrationImg', 'Registration Proof', registrationImg)}
               </div>
               {registrationImg && ownership !== null && (
                 <p className="verify-hint">
@@ -769,6 +797,12 @@ const DriverDrawer: React.FC<{
                 </p>
               )}
             </div>
+            {driver.photosChangedBy && (
+              <p className="verify-hint">
+                <Info size={12} /> A picture was last changed here by {driver.photosChangedBy}
+                {driver.photosChangedAt ? ` · ${fmtTime(driver.photosChangedAt)}` : ''}.
+              </p>
+            )}
           </div>
 
           {/* ── Application details ── */}
@@ -1407,6 +1441,11 @@ export const Drivers: React.FC = () => {
           onDecide={handleDecide}
           onNotify={uid => setNotifyFor({ uids: [uid], kind: 'notification' })}
           onEdit={(account, applyToAccount) => setEditing({ driver: selected, account, applyToAccount })}
+          onPhotoChanged={patch => {
+            const id = selected.id;
+            setDrivers(prev => prev.map(d => d.id === id ? { ...d, ...patch } : d));
+            setSelected(prev => prev?.id === id ? { ...prev, ...patch } : prev);
+          }}
         />
       )}
 

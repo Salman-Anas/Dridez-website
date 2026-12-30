@@ -3391,6 +3391,47 @@ body {
 
 .dv-photo-box { flex: 1 1 140px; min-width: 140px; }
 
+/* A picture with its "Replace" / "Remove" under it (components/PhotoChange) */
+.dv-photo-cell { flex: 1 1 140px; min-width: 140px; max-width: 320px; display: flex; flex-direction: column; gap: 0.4rem; }
+.dv-photo-cell .dv-photo-box { flex: 1 0 auto; width: 100%; }
+.dv-photo-actions { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.dv-photo-actions button {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  padding: 0.35rem 0.5rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 0.74rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.dv-photo-actions button:hover:not(:disabled) { border-color: var(--accent-blue); }
+.dv-photo-actions button:disabled { opacity: 0.55; cursor: not-allowed; }
+.dv-photo-actions .dv-photo-remove { color: var(--accent-red); }
+
+/* Old and new picture side by side, before saving */
+.dv-swap {
+  width: min(94vw, 720px);
+  max-height: 92vh;
+  overflow-y: auto;
+  padding: 1.1rem;
+  border-radius: 14px;
+  background: #fff;
+  color: var(--text-primary);
+}
+.dv-swap-head, .dv-swap-foot { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.dv-swap-head h3 { font-size: 1rem; }
+.dv-swap-foot { justify-content: flex-end; margin-top: 0.9rem; }
+.dv-swap-pics { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 0.9rem 0 0.6rem; }
+.dv-swap-pics figure { flex: 1 1 220px; margin: 0; }
+.dv-swap-pics img { width: 100%; height: 260px; object-fit: contain; border-radius: 10px; background: rgba(15,23,42,0.06); }
+.dv-swap-pics figcaption { margin-top: 0.3rem; text-align: center; font-size: 0.78rem; color: var(--text-secondary); }
+
 /* Sub-heading inside the Documents section */
 .dv-doc-group {
   display: flex;

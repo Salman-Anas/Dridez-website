@@ -65,12 +65,14 @@ export const resolveAudience = (
   return [...new Set(recipients.filter(pick).map(r => r.uid))];
 };
 
-/** Shrinks a picked image to a JPEG no larger than IMAGE_MAX_EDGE on a side. */
-const prepareImage = async (file: File): Promise<Blob> => {
+/** Shrinks a picked image to a JPEG no larger than `maxEdge` on a side. */
+export const prepareImage = async (file: File, maxEdge = IMAGE_MAX_EDGE): Promise<Blob> => {
   if (!file.type.startsWith('image/')) throw new Error('Pick an image file (JPG or PNG).');
   if (file.size > IMAGE_MAX_INPUT_BYTES) throw new Error('That image is over 10 MB.');
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, IMAGE_MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new Error('This browser could not open that image. Try a JPG or PNG.');
+  });
+  const scale = Math.min(1, maxEdge / Math.max(bitmap.width, bitmap.height));
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(bitmap.width * scale);
   canvas.height = Math.round(bitmap.height * scale);

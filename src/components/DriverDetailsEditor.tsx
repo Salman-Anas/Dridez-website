@@ -194,7 +194,8 @@ export const DriverDetailsEditor: React.FC<{
               </div>
             )}
             <p className="nt-hint">
-              The vehicle type and documents can&apos;t be changed here; a different vehicle needs a new application.
+              The vehicle type can&apos;t be changed here; a different vehicle needs a new application.
+              Admins change pictures under Documents, on the driver&apos;s page.
               Saving doesn&apos;t change the review status.
             </p>
           </section>

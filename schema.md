@@ -165,7 +165,8 @@ Document id = the user's `uid`. Created/edited by the app, **decided by the port
 | `carPlate` | string | Upper-case |
 | `carMake`, `carModel`, `carImg` | string | Legacy mirrors of company/model/first photo |
 | `licenseImg` | string (URL) | Driving licence photo |
-| `vehicleImages` | string[] (URLs) | Up to 3 vehicle photos |
+| `vehicleImages` | string[] (URLs) | Since 2026-12-31: the first must clearly show the number plate (required), a second is optional. Up to 3 before |
+| `photosChangedBy`, `photosChangedAt` | string / Timestamp | **Portal** — the admin who last changed a picture here, and when |
 | `registrationImg` | string (URL) | Registration proof |
 | `freight` | boolean | **Obsolete.** Ignore. |
 | `driver` | string | Always `"yes"` (legacy) |

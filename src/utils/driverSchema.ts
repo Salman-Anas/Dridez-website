@@ -51,7 +51,11 @@ export interface DriverApplicationFields {
   updateKind?: string;
   /** With updateKind "vehicle": "details" (same vehicle, details corrected) or "new" (a different vehicle). */
   vehicleChange?: string;
+  /** Since 2026-12-31: the first shows the number plate, a second is optional. Up to 3 before. */
   vehicleImages?: string[];
+  /** The admin who last changed a picture here (utils/driverPhotos.ts), and when. */
+  photosChangedBy?: string;
+  photosChangedAt?: number | { seconds: number } | null;
   /** In the applicant's name when they own the vehicle, else in the owner's. */
   registrationImg?: string;
 
